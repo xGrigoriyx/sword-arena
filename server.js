@@ -10,6 +10,8 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 app.use(express.static(__dirname + '/public'));
+// 3D-движок Three.js раздаём со своего сервера
+app.use('/three', express.static(__dirname + '/node_modules/three/build'));
 
 // ---------- Настройки игры ----------
 const ARENA_W = 1200;
@@ -58,7 +60,7 @@ io.on('connection', (socket) => {
       swingStart: 0, nextAttack: 0,
       blocking: false, dead: false, respawnAt: 0,
       vx: 0, vy: 0, // отбрасывание
-      input: { up: false, down: false, left: false, right: false, angle: 0, block: false },
+      input: { mx: 0, my: 0, angle: 0, block: false },
     };
     socket.emit('welcome', { id: socket.id, arena: { w: ARENA_W, h: ARENA_H }, swingTime: SWING_TIME, swordRange: SWORD_RANGE, maxHp: MAX_HP });
     io.emit('feed', `${name} вошёл на арену`);
@@ -67,10 +69,12 @@ io.on('connection', (socket) => {
   socket.on('input', (inp) => {
     const p = players[socket.id];
     if (!p || typeof inp !== 'object') return;
-    p.input.up = !!inp.up;
-    p.input.down = !!inp.down;
-    p.input.left = !!inp.left;
-    p.input.right = !!inp.right;
+    // Направление движения считает клиент относительно камеры (вектор до длины 1)
+    let mx = Number(inp.mx) || 0, my = Number(inp.my) || 0;
+    const l = Math.hypot(mx, my);
+    if (l > 1) { mx /= l; my /= l; }
+    p.input.mx = mx;
+    p.input.my = my;
     p.input.block = !!inp.block;
     if (Number.isFinite(inp.angle)) p.input.angle = inp.angle;
   });
@@ -101,7 +105,7 @@ io.on('connection', (socket) => {
       const kb = blocked ? KNOCKBACK * 0.6 : KNOCKBACK;
       t.vx += Math.cos(toTarget) * kb * 4;
       t.vy += Math.sin(toTarget) * kb * 4;
-      io.emit('hit', { x: t.x, y: t.y, blocked, dmg });
+      io.emit('hit', { id: t.id, by: p.id, x: t.x, y: t.y, blocked, dmg });
 
       if (t.hp <= 0) {
         t.hp = 0;
@@ -141,10 +145,7 @@ setInterval(() => {
     p.angle = p.input.angle;
     p.blocking = p.input.block && now - p.swingStart > SWING_TIME;
 
-    let mx = (p.input.right ? 1 : 0) - (p.input.left ? 1 : 0);
-    let my = (p.input.down ? 1 : 0) - (p.input.up ? 1 : 0);
-    const len = Math.hypot(mx, my);
-    if (len > 0) { mx /= len; my /= len; }
+    const mx = p.input.mx, my = p.input.my;
     const speed = p.blocking ? BLOCK_SPEED : SPEED;
 
     p.x += (mx * speed + p.vx) * dt;
