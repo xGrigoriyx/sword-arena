@@ -36,6 +36,12 @@
   #controls { position: fixed; bottom: 12px; left: 12px; max-width: 260px; font-size: 12px; color: #ccc; background: rgba(0,0,0,.45); padding: 6px 10px; border-radius: 6px; line-height: 1.6; display: none; }
   #controls b { color: #f3c969; }
   #musicBtn { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.55); color: #eee; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: 4px 10px; font-size: 13px; cursor: pointer; z-index: 5; }
+  #weapons { display: flex; gap: 8px; }
+  #weapons button { background: #1d1812; color: #eee; border: 2px solid #5a4a30; border-radius: 8px; padding: 8px 10px; font-size: 14px; cursor: pointer; width: 96px; line-height: 1.3; }
+  #weapons button .ico { font-size: 26px; display: block; }
+  #weapons button small { color: #aaa; font-size: 11px; }
+  #weapons button.sel { border-color: #f3c969; background: #3a2e1c; }
+  #banner { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); font-size: 34px; font-weight: bold; color: #ff4a3a; text-shadow: 0 3px 12px #000; display: none; pointer-events: none; letter-spacing: 1px; }
   #egg { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity 2.5s;
     background: radial-gradient(circle at 40% 45%, rgba(255,200,40,.95) 0 9%, rgba(255,250,235,.9) 9% 20%, transparent 21%),
                 radial-gradient(circle at 63% 30%, rgba(255,250,235,.85) 0 7%, transparent 8%),
@@ -49,19 +55,26 @@
 <div id="join">
   <h1>⚔️ Арена мечей</h1>
   <input id="name" maxlength="16" placeholder="Твоё имя" autofocus>
+  <div id="weapons">
+    <button data-w="sword"><span class="ico">🗡️</span>Меч<br><small>сбалансирован</small></button>
+    <button data-w="axe"><span class="ico">🪓</span>Топор<br><small>мощный, рубит щиты</small></button>
+    <button data-w="spear"><span class="ico">🔱</span>Копьё<br><small>длинный выпад</small></button>
+    <button data-w="mace"><span class="ico">🔨</span>Булава<br><small>отбрасывает</small></button>
+    <button data-w="dagger"><span class="ico">🔪</span>Кинжал<br><small>быстрый, слабый</small></button>
+  </div>
   <button id="play">В бой!</button>
   <div class="help">
-    <b>WASD</b> — движение &nbsp;·&nbsp; <b>Мышь</b> — камера &nbsp;·&nbsp; <b>Пробел</b> — прыжок<br>
-    <b>ЛКМ</b> — удар &nbsp;·&nbsp; <b>держать ЛКМ</b> — сильный удар &nbsp;·&nbsp; <b>E</b> — выпад<br>
-    <b>ПКМ</b> или <b>Shift</b> — блок щитом (только спереди)<br>
-    Посмотри <b>до упора вверх или вниз</b> — тело прогнётся на 90° и ты увернёшься<br>
-    от обычных ударов и выпадов. Сильный удар сверху так не обойти!<br>
-    🍌🥚🪨 Зрители на трибунах кидают бананы, яйца и камни — не зевай!
+    <b>WASD</b> — движение · <b>Мышь</b> — камера · <b>Пробел</b> — прыжок<br>
+    <b>ЛКМ</b> — удар · <b>держать ЛКМ</b> — сильный удар · <b>E</b> — выпад · <b>Q</b> — бросить щит<br>
+    <b>ПКМ</b>/<b>Shift</b> — блок щитом · <b>1–5</b> — сменить оружие<br>
+    Посмотри <b>до упора вверх или вниз</b> — тело прогнётся на 90° и ты увернёшься от ударов<br>
+    🍌🥚🪨🍾 Зрители кидают бананы, яйца, камни и коктейли Молотова · 🐎 колесница · 🐺🐗 звери из люков
   </div>
 </div>
 <button id="musicBtn">🎵 Музыка: вкл (M)</button>
 <div id="egg"></div>
-<div id="controls"><b>ЛКМ</b> удар · <b>держать</b> сильный · <b>E</b> выпад · <b>Пробел</b> прыжок · <b>ПКМ</b> блок · <b>взгляд вверх/вниз до упора</b> уклон · <b>M</b> музыка</div>
+<div id="controls"><span id="curWeapon"></span><b>ЛКМ</b> удар · <b>держать</b> сильный · <b>E</b> выпад · <b>Q</b> щит · <b>Пробел</b> прыжок · <b>ПКМ</b> блок · <b>1–5</b> оружие · <b>взгляд вверх/вниз до упора</b> уклон · <b>M</b> музыка</div>
+<div id="banner"></div>
 <div id="board"></div>
 <div id="feed"></div>
 <div id="cross"></div>
@@ -175,6 +188,53 @@ function playBoo(volume = 0.5, laugh = false) {
     g.connect(sfxGain);
     osc.start(start); osc.stop(start + len + 0.05);
   }
+}
+
+// Синтез простых звуков: свист (шум), рог колесницы, рык зверя
+let noiseBuf = null;
+function noise() {
+  if (!noiseBuf) {
+    noiseBuf = audioCtx.createBuffer(1, audioCtx.sampleRate, audioCtx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const n = audioCtx.createBufferSource(); n.buffer = noiseBuf; n.loop = true; return n;
+}
+function playWhoosh(volume = 0.4, dur = 0.35, from = 600, to = 2400) {
+  if (!audioCtx || volume <= 0.01) return;
+  const t = audioCtx.currentTime, n = noise(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+  f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(volume, t + dur * 0.3); g.gain.linearRampToValueAtTime(0, t + dur);
+  n.connect(f).connect(g).connect(sfxGain); n.start(t); n.stop(t + dur + 0.05);
+}
+function playHorn() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  for (const [f0, d] of [[220, 0], [277, 0.45], [330, 0.9]]) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), lp = audioCtx.createBiquadFilter();
+    o.type = 'sawtooth'; o.frequency.value = f0; lp.type = 'lowpass'; lp.frequency.value = 1400;
+    g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(0.18, t + d + 0.05); g.gain.setValueAtTime(0.18, t + d + 0.35); g.gain.linearRampToValueAtTime(0, t + d + 0.45);
+    o.connect(lp).connect(g).connect(sfxGain); o.start(t + d); o.stop(t + d + 0.5);
+  }
+}
+function playRumble(dur) {                           // грохот колёс и копыт
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime, n = noise(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+  f.type = 'lowpass'; f.frequency.value = 180;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9, t + 0.4); g.gain.setValueAtTime(0.9, t + dur - 0.4); g.gain.linearRampToValueAtTime(0, t + dur);
+  const lfo = audioCtx.createOscillator(), lg = audioCtx.createGain(); lfo.frequency.value = 9; lg.gain.value = 0.35;
+  lfo.connect(lg).connect(g.gain);
+  n.connect(f).connect(g).connect(sfxGain); n.start(t); lfo.start(t); n.stop(t + dur); lfo.stop(t + dur);
+}
+function playGrowl(volume = 0.4, high = false) {
+  if (!audioCtx || volume <= 0.01) return;
+  const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain(), f = audioCtx.createBiquadFilter();
+  const trem = audioCtx.createOscillator(), tg = audioCtx.createGain();
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(high ? 160 : 85, t); o.frequency.linearRampToValueAtTime(high ? 120 : 65, t + 0.5);
+  f.type = 'lowpass'; f.frequency.value = high ? 900 : 500;
+  trem.frequency.value = 28; tg.gain.value = volume * 0.4; trem.connect(tg).connect(g.gain);
+  g.gain.setValueAtTime(volume * 0.5, t); g.gain.linearRampToValueAtTime(0, t + 0.55);
+  o.connect(f).connect(g).connect(sfxGain); o.start(t); trem.start(t); o.stop(t + 0.6); trem.stop(t + 0.6);
 }
 
 // ---------- Музыка: средневековый луп, собирается прямо в браузере ----------
@@ -435,6 +495,13 @@ function makeThrowable(kind) {
   let m;
   if (kind === 'egg') { m = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), eggMat); m.scale.set(1, 1.3, 1); }
   else if (kind === 'stone') m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17), stoneMat);
+  else if (kind === 'molotov') {
+    // бутылка с горящей тряпкой
+    m = new THREE.Group();
+    m.add(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.3, 10), new THREE.MeshStandardMaterial({ color: 0x2f7a3a, transparent: true, opacity: 0.85, roughness: 0.2 })));
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 0.15, 8), new THREE.MeshStandardMaterial({ color: 0x2f7a3a })); neck.position.y = 0.22; m.add(neck);
+    const fl = new THREE.Sprite(flameMat); fl.scale.set(0.35, 0.5, 1); fl.position.y = 0.42; m.add(fl);
+  }
   else m = makePeel();
   m.castShadow = true;
   return m;
@@ -488,6 +555,324 @@ function dust(x, z, color = 0x9a8a78, n = 12) {
   }
 }
 
+// ---------- Огонь (текстура пламени) ----------
+const flameMat = (() => {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 96;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 64, 4, 32, 58, 40);
+  gr.addColorStop(0, 'rgba(255,255,200,1)'); gr.addColorStop(0.3, 'rgba(255,190,40,.95)');
+  gr.addColorStop(0.65, 'rgba(255,80,10,.7)'); gr.addColorStop(1, 'rgba(120,0,0,0)');
+  g.fillStyle = gr;
+  g.beginPath(); g.moveTo(32, 2); g.bezierCurveTo(60, 40, 62, 70, 32, 94); g.bezierCurveTo(2, 70, 4, 40, 32, 2); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.SpriteMaterial({ map: t, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+})();
+
+// ---------- Оружие ----------
+const woodMat2 = new THREE.MeshStandardMaterial({ color: 0x6b4a2a, roughness: 0.85 });
+const WEAPON_INFO = { sword: '🗡️ Меч', axe: '🪓 Топор', spear: '🔱 Копьё', mace: '🔨 Булава', dagger: '🔪 Кинжал' };
+const WEAPON_KEYS = ['sword', 'axe', 'spear', 'mace', 'dagger'];
+function bx(w, h, d, mat, x, y, z) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); return m; }
+function rod(r, len, mat, z) {   // палка вдоль оси Z
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), mat); m.rotation.x = Math.PI / 2; m.position.z = z; return m;
+}
+function makeWeapon(type, metal) {
+  const g = new THREE.Group();
+  if (type === 'axe') {
+    g.add(rod(0.05, 1.7, woodMat2, 0.55));
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 16, 1, false, 0, Math.PI), metal);
+    head.rotation.z = Math.PI / 2; head.rotation.y = Math.PI / 2; head.position.set(0.04, 0, 1.2); g.add(head);
+    g.add(bx(0.12, 0.1, 0.22, metal, -0.06, 0, 1.2));
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.25, 4), metal); spike.rotation.z = Math.PI / 2; spike.position.set(-0.2, 0, 1.2); g.add(spike);
+  } else if (type === 'spear') {
+    g.add(rod(0.04, 2.9, woodMat2, 1.0));
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.55, 4), metal); tip.rotation.x = Math.PI / 2; tip.position.z = 2.7; g.add(tip);
+    g.add(bx(0.3, 0.04, 0.05, goldMat, 0, 0, 2.42));
+    const tassel = bx(0.05, 0.2, 0.05, new THREE.MeshStandardMaterial({ color: 0xaa2222 }), 0, -0.1, 2.38); g.add(tassel);
+  } else if (type === 'mace') {
+    g.add(rod(0.05, 1.1, woodMat2, 0.35));
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), metal); ball.position.z = 1.0; g.add(ball);
+    for (let i = 0; i < 8; i++) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 5), metal);
+      const a = i / 8 * Math.PI * 2, el = (i % 2 ? 0.5 : -0.5);
+      const dir = new THREE.Vector3(Math.cos(a) * Math.cos(el), Math.sin(el), Math.sin(a) * Math.cos(el));
+      sp.position.copy(dir.clone().multiplyScalar(0.26)).add(new THREE.Vector3(0, 0, 1.0));
+      sp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); g.add(sp);
+    }
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 5), metal); tip.rotation.x = Math.PI / 2; tip.position.z = 1.28; g.add(tip);
+  } else if (type === 'dagger') {
+    g.add(bx(0.06, 0.06, 0.22, leatherMat, 0, 0, -0.02));
+    g.add(bx(0.26, 0.05, 0.05, goldMat, 0, 0, 0.1));
+    g.add(bx(0.08, 0.025, 0.6, metal, 0, 0, 0.42));
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.18, 4), metal); tip.rotation.x = Math.PI / 2; tip.position.z = 0.8; g.add(tip);
+  } else {   // меч
+    g.add(bx(0.07, 0.07, 0.3, leatherMat, 0, 0, -0.05));
+    g.add(bx(0.42, 0.07, 0.08, goldMat, 0, 0, 0.12));
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), goldMat); pommel.position.z = -0.22; g.add(pommel);
+    g.add(bx(0.1, 0.03, 1.9, metal, 0, 0, 1.1));
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.25, 4), metal); tip.rotation.x = Math.PI / 2; tip.position.z = 2.17; g.add(tip);
+  }
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+function setWeapon(kn, type) {
+  while (kn.sword.children.length) kn.sword.remove(kn.sword.children[0]);
+  kn.sword.add(makeWeapon(type, kn.bladeMat));
+  kn.weaponType = type;
+}
+
+// ---------- Брошенные щиты ----------
+const flyingShields = {};
+function makeShieldMesh(color) {
+  const g = new THREE.Group();
+  const d = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.1, 20), new THREE.MeshStandardMaterial({ color, roughness: 0.6 }));
+  g.add(d);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.05, 6, 24), metalMat); rim.rotation.x = Math.PI / 2; g.add(rim);
+  const boss = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), goldMat); boss.position.y = 0.06; g.add(boss);
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+function syncShields(list, dt) {
+  const ids = new Set(list.map(s => s.id));
+  for (const id in flyingShields) if (!ids.has(+id)) { scene.remove(flyingShields[id].m); delete flyingShields[id]; }
+  for (const s of list) {
+    let o = flyingShields[s.id];
+    if (!o) { o = flyingShields[s.id] = { m: makeShieldMesh(s.c), x: s.x, y: s.y }; o.m.rotation.z = 0.25; scene.add(o.m); }
+    o.tx = s.x; o.ty = s.y;
+  }
+}
+function updateShieldMeshes(dt) {
+  const k = 1 - Math.pow(0.00001, dt);
+  for (const id in flyingShields) {
+    const o = flyingShields[id];
+    o.x = lerp(o.x, o.tx, k); o.y = lerp(o.y, o.ty, k);
+    o.m.position.set(toX(o.x), 1.4, toZ(o.y));
+    o.m.rotation.y += dt * 22;
+  }
+}
+
+// ---------- Огонь от коктейля Молотова ----------
+const fireViews = {};
+function syncFires(list) {
+  const ids = new Set(list.map(f => f.id));
+  for (const id in fireViews) if (!ids.has(+id)) { scene.remove(fireViews[id].g); delete fireViews[id]; }
+  for (const f of list) {
+    if (fireViews[f.id]) { fireViews[f.id].t = f.t; continue; }
+    const g = new THREE.Group(); g.position.set(toX(f.x), 0, toZ(f.y));
+    const scorch = new THREE.Mesh(new THREE.CircleGeometry(2.4, 24), new THREE.MeshBasicMaterial({ color: 0x1a0d05, transparent: true, opacity: 0.6, depthWrite: false }));
+    scorch.rotation.x = -Math.PI / 2; scorch.position.y = 0.025; g.add(scorch);
+    const sprites = [];
+    for (let i = 0; i < 16; i++) {
+      const sp = new THREE.Sprite(flameMat);
+      const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * 2.1;
+      sp.position.set(Math.cos(a) * r, 0.5, Math.sin(a) * r);
+      sp.userData = { seed: Math.random() * 10, base: 0.8 + Math.random() * 0.7 };
+      g.add(sp); sprites.push(sp);
+    }
+    scene.add(g);
+    fireViews[f.id] = { g, sprites, t: f.t };
+  }
+}
+function updateFireViews(now) {
+  for (const id in fireViews) {
+    const fv = fireViews[id];
+    const life = Math.min(1, fv.t / 1500);           // затухает в конце
+    for (const sp of fv.sprites) {
+      const u = sp.userData, fl = 0.75 + Math.sin(now / 70 + u.seed * 7) * 0.2 + Math.sin(now / 33 + u.seed) * 0.1;
+      const h = u.base * fl * (0.4 + 0.6 * life);
+      sp.scale.set(h * 0.75, h * 1.3, 1);
+      sp.position.y = h * 0.6;
+    }
+  }
+}
+
+// ---------- Люки в полу ----------
+const hatchViews = [];
+function buildHatches(list) {
+  for (const h of hatchViews) scene.remove(h.g);
+  hatchViews.length = 0;
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x3b2a18, roughness: 0.9 });
+  const lidMat = new THREE.MeshStandardMaterial({ color: 0x5b4126, roughness: 0.85 });
+  for (const [x, y] of list) {
+    const g = new THREE.Group(); g.position.set(toX(x), 0, toZ(y));
+    const hole = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ color: 0x050302 }));
+    hole.rotation.x = -Math.PI / 2; hole.position.y = 0.015; g.add(hole);
+    for (const [w, d, px, pz] of [[2.3, 0.15, 0, -1.07], [2.3, 0.15, 0, 1.07], [0.15, 2.3, -1.07, 0], [0.15, 2.3, 1.07, 0]]) g.add(bx(w, 0.06, d, frameMat, px, 0.03, pz));
+    // две створки на петлях
+    const lids = [];
+    for (const side of [-1, 1]) {
+      const hinge = new THREE.Group(); hinge.position.set(side * 1, 0.04, 0); g.add(hinge);
+      const lid = bx(1, 0.06, 2, lidMat, -side * 0.5, 0, 0); hinge.add(lid);
+      for (let k = -1; k <= 1; k++) hinge.add(bx(0.95, 0.07, 0.06, frameMat, -side * 0.5, 0.01, k * 0.6));
+      hinge.userData.side = side; lids.push(hinge);
+    }
+    g.traverse(o => { if (o.isMesh) o.receiveShadow = true; });
+    scene.add(g);
+    hatchViews.push({ g, lids, openUntil: 0, open: 0 });
+  }
+}
+function updateHatches(now, dt) {
+  for (const h of hatchViews) {
+    h.open = lerp(h.open, now < h.openUntil ? 1 : 0, 1 - Math.pow(0.003, dt));
+    for (const l of h.lids) l.rotation.z = l.userData.side * h.open * 1.9;
+  }
+}
+
+// ---------- Звери ----------
+const beastViews = {};
+const wolfMat = new THREE.MeshStandardMaterial({ color: 0x6d6a66, roughness: 0.9 });
+const wolfDark = new THREE.MeshStandardMaterial({ color: 0x3f3c39, roughness: 0.9 });
+const boarMat = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.95 });
+const boarDark = new THREE.MeshStandardMaterial({ color: 0x3a2414, roughness: 0.95 });
+const tuskMat = new THREE.MeshStandardMaterial({ color: 0xf2ead8, roughness: 0.5 });
+const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3020 });
+function makeBeast(kind) {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const wolf = kind === 'wolf';
+  const M = wolf ? wolfMat : boarMat, D = wolf ? wolfDark : boarDark;
+  const s = wolf ? 1 : 1.15;
+  body.add(bx(0.45 * s, 0.45 * s, 1.15 * s, M, 0, 0.7 * s, 0));
+  if (!wolf) body.add(bx(0.3, 0.2, 0.9, D, 0, 1.0 * s, 0));                       // щетина
+  const head = new THREE.Group(); head.position.set(0, 0.8 * s, 0.6 * s); body.add(head);
+  head.add(bx(0.38 * s, 0.36 * s, 0.4 * s, M, 0, 0, 0.1));
+  head.add(bx(0.22 * s, 0.2 * s, 0.32 * s, D, 0, -0.06, 0.4 * s));                 // морда
+  for (const sx of [-0.1, 0.1]) { const e = bx(0.05, 0.05, 0.02, eyeMat, sx * s, 0.06, 0.31 * s); head.add(e); }
+  if (wolf) {
+    for (const sx of [-0.12, 0.12]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.2, 4), D); ear.position.set(sx, 0.26, 0.02); head.add(ear); }
+    const tail = bx(0.1, 0.1, 0.5, D, 0, 0.82, -0.75); tail.rotation.x = 0.6; body.add(tail);
+  } else {
+    for (const sx of [-0.12, 0.12]) { const t = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.2, 5), tuskMat); t.position.set(sx * s, -0.1, 0.55 * s); t.rotation.x = -0.6; head.add(t); }
+  }
+  const legs = [];
+  for (const [lx, lz] of [[-0.15, 0.4], [0.15, 0.4], [-0.15, -0.4], [0.15, -0.4]]) {
+    const hip = new THREE.Group(); hip.position.set(lx * s, 0.55 * s, lz * s); body.add(hip);
+    hip.add(bx(0.11 * s, 0.55 * s, 0.11 * s, D, 0, -0.27 * s, 0)); legs.push(hip);
+  }
+  root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  // полоска HP
+  const hb = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xff3b30, depthTest: false }));
+  hb.scale.set(1, 0.08, 1); hb.position.y = 1.7 * s; hb.renderOrder = 10; root.add(hb);
+  const fl = new THREE.Group(); fl.visible = false; root.add(fl);
+  for (let i = 0; i < 3; i++) { const f = new THREE.Sprite(flameMat); f.position.set((Math.random() - .5) * 0.4, 0.9 + i * 0.25, (i - 1) * 0.35); f.scale.set(0.6, 0.9, 1); fl.add(f); }
+  scene.add(root);
+  return { root, body, head, legs, hb, fl, walk: 0 };
+}
+function syncBeasts(list, dt, now) {
+  const ids = new Set(list.map(b => b.id));
+  for (const id in beastViews) if (!ids.has(+id)) { scene.remove(beastViews[id].v.root); delete beastViews[id]; }
+  for (const b of list) {
+    let o = beastViews[b.id];
+    if (!o) o = beastViews[b.id] = { v: makeBeast(b.k), x: b.x, y: b.y, a: b.a, bite: 0 };
+    o.data = b;
+  }
+}
+function updateBeastViews(dt, now) {
+  const k = 1 - Math.pow(0.0005, dt);
+  for (const id in beastViews) {
+    const o = beastViews[id], b = o.data, v = o.v;
+    const ox = o.x, oy = o.y;
+    o.x = lerp(o.x, b.x, k); o.y = lerp(o.y, b.y, k); o.a = lerpAngle(o.a, b.a, k);
+    const emerge = Math.min(1, b.e / 700);
+    v.root.position.set(toX(o.x), -1.4 * emerge, toZ(o.y));
+    v.root.rotation.y = Math.PI / 2 - o.a;
+    const sp = Math.hypot(o.x - ox, o.y - oy) / Math.max(dt, 0.001);
+    const mv = Math.min(1, sp / 120);
+    v.walk += dt * (b.ch ? 22 : 15) * mv;
+    v.legs.forEach((l, i) => l.rotation.x = Math.sin(v.walk + (i === 0 || i === 3 ? 0 : Math.PI)) * 0.7 * mv);
+    v.body.rotation.x = b.ch ? 0.12 : 0;
+    o.bite = Math.max(0, o.bite - dt * 4);
+    v.head.rotation.x = -Math.sin(o.bite * Math.PI) * 0.5;
+    v.hb.scale.x = Math.max(0.02, b.hp / b.mh);
+    v.hb.visible = b.hp < b.mh;
+    v.fl.visible = !!b.burn;
+  }
+}
+
+// ---------- Колесница ----------
+let chariotView = null;
+function makeChariot() {
+  const g = new THREE.Group();
+  const cartMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.8 });
+  const trim = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.5, roughness: 0.4 });
+  // повозка (едет в +Z)
+  g.add(bx(2.0, 0.15, 1.6, cartMat, 0, 0.75, -1.6));
+  g.add(bx(2.0, 0.9, 0.12, cartMat, 0, 1.2, -0.85));
+  g.add(bx(0.12, 0.7, 1.6, cartMat, -1, 1.1, -1.6)); g.add(bx(0.12, 0.7, 1.6, cartMat, 1, 1.1, -1.6));
+  g.add(bx(2.1, 0.1, 0.16, trim, 0, 1.68, -0.85));
+  const wheels = [];
+  for (const sx of [-1.15, 1.15]) {
+    const w = new THREE.Group(); w.position.set(sx, 0.75, -1.6); g.add(w);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.07, 6, 18), new THREE.MeshStandardMaterial({ color: 0x3a2a18 })); rim.rotation.y = Math.PI / 2; w.add(rim);
+    for (let i = 0; i < 6; i++) { const sp = bx(0.05, 1.4, 0.06, cartMat, 0, 0, 0); sp.rotation.x = i * Math.PI / 6; w.add(sp); }
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.9, 4), metalMat); blade.rotation.z = -Math.sign(sx) * Math.PI / 2; blade.position.x = Math.sign(sx) * 0.5; w.add(blade);   // шипы на осях
+    wheels.push(w);
+  }
+  g.add(bx(0.1, 0.1, 2.6, cartMat, 0, 0.85, 0.4));                                   // дышло
+  // кони
+  const horseMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.8 });
+  const maneMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+  const horses = [];
+  for (const sx of [-0.55, 0.55]) {
+    const h = new THREE.Group(); h.position.set(sx, 0, 1.6); g.add(h);
+    h.add(bx(0.45, 0.55, 1.4, horseMat, 0, 1.35, 0));
+    const neck = bx(0.3, 0.8, 0.35, horseMat, 0, 1.85, 0.7); neck.rotation.x = 0.5; h.add(neck);
+    h.add(bx(0.28, 0.3, 0.6, horseMat, 0, 2.2, 1.05));
+    h.add(bx(0.08, 0.5, 0.5, maneMat, 0, 2.0, 0.55));
+    const legs = [];
+    for (const [lx, lz] of [[-0.15, 0.55], [0.15, 0.55], [-0.15, -0.55], [0.15, -0.55]]) {
+      const hip = new THREE.Group(); hip.position.set(lx, 1.15, lz); h.add(hip);
+      hip.add(bx(0.12, 1.1, 0.12, horseMat, 0, -0.55, 0)); legs.push(hip);
+    }
+    horses.push(legs);
+  }
+  // возница — плоский человечек
+  const driver = new THREE.Sprite(specTexture(0, 1)); driver.scale.set(1, 1.5, 1); driver.position.set(0, 1.6, -1.6); g.add(driver);
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return { g, wheels, horses };
+}
+function startChariot(c) {
+  if (chariotView) { scene.remove(chariotView.g); scene.remove(chariotView.warnStrip); }
+  const v = makeChariot();
+  const len = Math.hypot(c.x1 - c.x0, c.y1 - c.y0) * S;
+  const dirA = Math.atan2(c.y1 - c.y0, c.x1 - c.x0);
+  // красная полоса-предупреждение на полу
+  const strip = new THREE.Mesh(new THREE.PlaneGeometry(len, 4.4), new THREE.MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.0, depthWrite: false }));
+  strip.rotation.x = -Math.PI / 2; strip.rotation.z = -dirA;
+  strip.position.set(toX((c.x0 + c.x1) / 2), 0.04, toZ((c.y0 + c.y1) / 2));
+  scene.add(strip);
+  v.g.visible = false; scene.add(v.g);
+  chariotView = { ...v, warnStrip: strip, c, t0: performance.now(), dirA, puffed: false };
+  playHorn();
+  banner('⚠️ КОЛЕСНИЦА! ⚠️', c.warn + 1200);
+  setTimeout(() => playRumble(c.dur / 1000 + 0.3), c.warn - 300);
+}
+function updateChariot(now, dt) {
+  const cv = chariotView;
+  if (!cv) return;
+  const c = cv.c, el = now - cv.t0;
+  const t = (el - c.warn) / c.dur;
+  cv.warnStrip.material.opacity = t < 0 ? 0.18 + 0.15 * Math.sin(now / 80) : Math.max(0, 0.3 * (1 - t * 3));
+  if (t < 0) return;
+  if (t > 1) {
+    dust(toX(c.x1), toZ(c.y1), 0xbbbbbb, 25);
+    scene.remove(cv.g); scene.remove(cv.warnStrip); chariotView = null; return;
+  }
+  if (!cv.puffed) { cv.puffed = true; dust(toX(c.x0), toZ(c.y0), 0xbbbbbb, 30); }
+  cv.g.visible = true;
+  const x = c.x0 + (c.x1 - c.x0) * t, y = c.y0 + (c.y1 - c.y0) * t;
+  cv.g.position.set(toX(x), 0, toZ(y));
+  cv.g.rotation.y = Math.PI / 2 - cv.dirA;
+  for (const w of cv.wheels) w.rotation.x += dt * 26;
+  cv.horses.forEach((legs, hi) => legs.forEach((l, i) => l.rotation.x = Math.sin(now / 55 + i * 1.6 + hi) * 0.8));
+  if (Math.random() < 0.5) dust(toX(x) + (Math.random() - .5), toZ(y) + (Math.random() - .5), 0xa89a86, 2);
+}
+let bannerTimer = null;
+function banner(text, ms) {
+  const b = document.getElementById('banner');
+  b.textContent = text; b.style.display = 'block';
+  clearTimeout(bannerTimer); bannerTimer = setTimeout(() => b.style.display = 'none', ms);
+}
+
 // ---------- Рыцарь ----------
 const skinMat = new THREE.MeshStandardMaterial({ color: 0xe0b48a, roughness: 0.8 });
 const metalMat = new THREE.MeshStandardMaterial({ color: 0xc8ccd4, metalness: 0.45, roughness: 0.35 });
@@ -538,18 +923,11 @@ function makeKnight(color) {
   // Правая рука с мечом (персонаж смотрит в +Z, правая сторона = -X)
   const swordArm = new THREE.Group(); swordArm.position.set(-0.6, 1.65 - W, 0.05); upper.add(swordArm);
   const arm = box(0.22, 0.22, 0.6, metalMat, 0, 0, 0.3); swordArm.add(arm);
-  const sword = new THREE.Group(); sword.position.set(0, 0, 0.62); swordArm.add(sword);
-  sword.add(box(0.07, 0.07, 0.3, leatherMat, 0, 0, -0.05));       // рукоять
-  sword.add(box(0.42, 0.07, 0.08, goldMat, 0, 0, 0.12));          // гарда
-  const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), goldMat); pommel.position.z = -0.22; sword.add(pommel);
-  const blade = box(0.1, 0.03, 1.9, new THREE.MeshStandardMaterial({ color: 0xf0f4fa, metalness: 0.5, roughness: 0.2, emissive: 0x222428 }), 0, 0, 1.1);
-  const bladeMat = blade.material;
-  sword.add(blade);
-  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.25, 4), blade.material);
-  tip.rotation.x = Math.PI / 2; tip.position.z = 2.17; sword.add(tip);
+  const sword = new THREE.Group(); sword.position.set(0, 0, 0.62); swordArm.add(sword);   // сюда крепится оружие
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0xf0f4fa, metalness: 0.5, roughness: 0.2, emissive: 0x222428 });
 
   // Шлейф удара
-  const trail = new THREE.Mesh(new THREE.RingGeometry(0.8, 2.9, 24, 1, 0, 2.2),
+  const trail = new THREE.Mesh(new THREE.RingGeometry(0.8, 2.9, 24, 1, 0, 2.0),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
   trail.rotation.x = -Math.PI / 2; trail.position.y = 1.62 - W; upper.add(trail);
 
@@ -562,6 +940,13 @@ function makeKnight(color) {
 
   shadowAll(root);
 
+  // Огонь на рыцаре (когда горит)
+  const flames = new THREE.Group(); flames.visible = false; root.add(flames);
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Sprite(flameMat); f.position.set((Math.random() - .5) * 0.6, 0.8 + i * 0.4, (Math.random() - .5) * 0.4); f.scale.set(0.8, 1.1, 1);
+    flames.add(f);
+  }
+
   // Табличка с именем и полоской HP
   const lc = document.createElement('canvas'); lc.width = 256; lc.height = 72;
   const labelTex = new THREE.CanvasTexture(lc); labelTex.colorSpace = THREE.SRGBColorSpace;
@@ -570,7 +955,7 @@ function makeKnight(color) {
   root.add(label);
 
   scene.add(root);
-  return { root, body, upper, legs, swordArm, sword, bladeMat, trail, shield, label, lc, labelTex, head, labelKey: '' };
+  return { root, body, upper, legs, swordArm, sword, bladeMat, trail, shield, flames, label, lc, labelTex, head, labelKey: '', weaponType: null };
 }
 
 function drawLabel(k, name, hp, isMe) {
@@ -642,7 +1027,7 @@ function updateParticles(dt) {
 function join() {
   const name = document.getElementById('name').value || 'Воин';
   try { localStorage.setItem('swordName', name); } catch (e) {}
-  socket.emit('join', name);
+  socket.emit('join', { name, weapon: chosenWeapon });
   document.getElementById('join').style.display = 'none';
   joined = true;
   initAudio();
@@ -651,6 +1036,17 @@ function join() {
 }
 try { document.getElementById('name').value = localStorage.getItem('swordName') || ''; } catch (e) {}
 document.getElementById('play').onclick = join;
+// Выбор оружия на экране входа
+let chosenWeapon = 'sword';
+try { if (WEAPON_KEYS.includes(localStorage.getItem('swordWeapon'))) chosenWeapon = localStorage.getItem('swordWeapon'); } catch (e) {}
+function markWeapon() { for (const b of document.querySelectorAll('#weapons button')) b.classList.toggle('sel', b.dataset.w === chosenWeapon); }
+for (const b of document.querySelectorAll('#weapons button')) b.onclick = () => { chosenWeapon = b.dataset.w; markWeapon(); try { localStorage.setItem('swordWeapon', chosenWeapon); } catch (e) {} };
+markWeapon();
+function switchWeapon(w) {
+  chosenWeapon = w; markWeapon();
+  try { localStorage.setItem('swordWeapon', w); } catch (e) {}
+  socket.emit('weapon', w);
+}
 document.getElementById('musicBtn').onclick = e => { initAudio(); toggleMusic(); e.currentTarget.blur(); };
 if (!musicOn) document.getElementById('musicBtn').textContent = '🔇 Музыка: выкл (M)';
 document.getElementById('name').onkeydown = e => { if (e.key === 'Enter') join(); };
@@ -665,7 +1061,57 @@ socket.on('welcome', d => {
   if (!worldBuilt) { buildWorld(); worldBuilt = true; }
   document.getElementById('hud').style.display = 'block';
 });
-socket.on('state', s => { players = s; });
+socket.on('state', s => {
+  players = s.p;
+  syncBeasts(s.b);
+  syncShields(s.s);
+  syncFires(s.f);
+});
+socket.on('hatches', list => buildHatches(list));
+socket.on('hatch', h => {
+  const hv = hatchViews[h.i];
+  if (hv) { hv.openUntil = performance.now() + 4500; dust(hv.g.position.x, hv.g.position.z, 0x6b5a48, 25); }
+  playGrowl(0.5); setTimeout(() => playGrowl(0.4, true), 400);
+  banner('🕳️ Звери вырвались из люка!', 2200);
+});
+socket.on('chariot', c => startChariot(c));
+// Урон от окружения: колесница, звери, огонь, брошенный щит
+const lastBurnSigh = {};
+socket.on('dmg', d => {
+  const x = toX(d.x), z = toZ(d.y), mine = d.id === myId;
+  const vol = mine ? 1 : volumeAt(d.x, d.y);
+  const icon = { chariot: '🐎', wolf: '🐺', boar: '🐗', fire: '🔥', shield: '🛡️' }[d.cause] || '';
+  floatText(x, z, icon + ' -' + d.dmg, d.cause === 'fire' ? '#ff9a3a' : '#ff5050', d.cause === 'chariot' ? 1.6 : 1.2);
+  if (d.cause !== 'fire') {
+    playHit(d.cause === 'chariot' ? 0.6 : d.cause === 'shield' ? 1.2 : 0.9, vol);
+    for (let i = 0; i < 12; i++) dust(x, z, 0xff3030, 1);
+  }
+  const now = performance.now();
+  if (d.cause !== 'fire' || d.killed || !(lastBurnSigh[d.id] > now - 1300)) {
+    lastBurnSigh[d.id] = now;
+    setTimeout(() => playSigh(d.killed, vol), 100);
+  }
+  if (mine) {
+    const f = document.getElementById('flash');
+    f.style.transition = 'none'; f.style.opacity = d.cause === 'fire' ? 0.45 : 0.85;
+    requestAnimationFrame(() => { f.style.transition = 'opacity .5s'; f.style.opacity = 0; });
+    shake = d.cause === 'chariot' ? 0.9 : d.cause === 'fire' ? 0.1 : 0.4;
+  }
+  if (d.killed) cheer(0, 1500, 0.6);
+});
+socket.on('bhit', d => {
+  floatText(toX(d.x), toZ(d.y), '-' + d.dmg, '#ffd0a0', 1.1);
+  playGrowl(0.35 * volumeAt(d.x, d.y), true);
+  for (let i = 0; i < 10; i++) dust(toX(d.x), toZ(d.y), 0xcc2222, 1);
+});
+socket.on('bite', d => {
+  const o = beastViews[d.id];
+  if (o) { o.bite = 1; playGrowl(0.45 * volumeAt(o.x, o.y), o.data.k === 'wolf'); }
+});
+socket.on('bdie', d => { dust(toX(d.x), toZ(d.y), 0x777777, 20); floatText(toX(d.x), toZ(d.y), '💀', '#fff', 1.2); });
+socket.on('bgone', d => { dust(toX(d.x), toZ(d.y), 0x6b5a48, 15); });
+socket.on('shieldThrow', d => playWhoosh(0.5 * (d.id === myId ? 1 : volumeAt(d.x, d.y)), 0.5));
+socket.on('catch', d => playHit(2.2, 0.25 * (d.id === myId ? 1 : volumeAt(d.x, d.y))));
 socket.on('crowd', list => { if (!worldBuilt) { buildWorld(); worldBuilt = true; } buildSpectators(list); });
 socket.on('hit', h => {
   spawnHit(h);
@@ -702,6 +1148,7 @@ socket.on('impact', d => {
   const x = toX(d.x), z = toZ(d.y);
   if (d.kind === 'egg') { addSplat(x, z); dust(x, z, 0xfff4d0, 10); }
   if (d.kind === 'stone') dust(x, z, 0x8a8178, 14);
+  if (d.kind === 'molotov') { dust(x, z, 0xff7a20, 25); playWhoosh(0.6 * volumeAt(d.x, d.y), 0.7, 300, 900); }
   if (d.hitId) {
     const mine = d.hitId === myId;
     floatText(x, z, (d.kind === 'egg' ? '🥚 -' : '🪨 -') + d.dmg, d.kind === 'egg' ? '#ffe27a' : '#c9c9c9', 1.3);
@@ -757,6 +1204,9 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyE') socket.emit('lunge');
   if (e.code === 'KeyF') socket.emit('attack');
   if (e.code === 'KeyM') toggleMusic();
+  if (e.code === 'KeyQ') socket.emit('throwShield');
+  const wi = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code);
+  if (wi >= 0) switchWeapon(WEAPON_KEYS[wi]);
   if (e.code.startsWith('Shift')) blockHeld = true;
   if (e.code.startsWith('Arrow')) e.preventDefault();
 });
@@ -869,51 +1319,51 @@ function frame(now) {
     kn.shield.position.set(lerp(0.72, 0.1, b), lerp(0.30, 0.60, b), lerp(0.05, 0.75, b));
     kn.shield.rotation.y = lerp(Math.PI / 2 - 0.3, 0, b);
 
-    // Атаки (сглаживаем по локальному времени)
+    // Оружие и щит
+    if (kn.weaponType !== (p.weapon || 'sword')) setWeapon(kn, p.weapon || 'sword');
+    kn.shield.visible = p.shield !== false;
+    kn.flames.visible = !!p.burning && !p.dead;
+    if (kn.flames.visible) kn.flames.children.forEach((f, i) => { const s = 0.8 + Math.sin(now / 60 + i * 2) * 0.2; f.scale.set(0.7 * s, 1.1 * s, 1); });
+
+    // Атаки: считаем целевую позу руки и плавно подтягиваем к ней — без рывков и резких разворотов
     if (p.swing >= 0 && (v.prevSwing < 0 || p.swing < v.prevSwing || p.atk !== v.atk)) {
-      v.atk = p.atk;
-      v.swingStart = now - p.swing * (ATK[p.atk] || ATK.normal).dur;
+      v.atk = p.atk; v.atkDur = p.ad || 260;
+      v.swingStart = now - p.swing * v.atkDur;
     }
     v.prevSwing = p.swing;
     const arm = kn.swordArm, sword = kn.sword;
-    const sw = (now - v.swingStart) / (ATK[v.atk] || ATK.normal).dur;
-    const e = 1 - Math.pow(1 - Math.min(1, Math.max(0, sw)), 2);
-    let ax = -0.6, ay = 0.70, az = 0.05;
+    const sw = (now - v.swingStart) / (v.atkDur || 260);
+    const inSwing = sw >= 0 && sw <= 1;
+    const x01 = Math.min(1, Math.max(0, sw));
+    const e = x01 < 0.5 ? 2 * x01 * x01 : 1 - Math.pow(-2 * x01 + 2, 2) / 2;   // плавный разгон и торможение
+    const T = { rx: -0.25, ry: b > 0.5 ? -0.9 : -0.45, sx: -0.9, ax: -0.6, ay: 0.70, az: 0.05, lean: 0 };
+    let fast = false;
     kn.trail.material.opacity = 0;
-    if (sw >= 0 && sw <= 1 && v.atk === 'normal') {
-      // горизонтальный взмах справа налево
-      arm.rotation.set(0.05, lerp(-1.25, 1.25, e), 0);
-      sword.rotation.x = 0;
-      kn.trail.material.opacity = 0.35 * (1 - sw);
-      kn.trail.rotation.z = 1.5 * Math.PI - 1.1;
-    } else if (sw >= 0 && sw <= 1 && v.atk === 'lunge') {
-      // выпад: рука с мечом выбрасывается вперёд
-      const push = sw < 0.6 ? Math.sin(sw / 0.6 * Math.PI / 2) : 1 - (sw - 0.6) / 0.4;
-      arm.rotation.set(0, -0.12, 0);
-      sword.rotation.x = 0.05;
-      ax += push * 0.4; az += push * 0.9;
-      kn.upper.rotation.x += push * 0.35;
-    } else if (sw >= 0 && sw <= 1 && v.atk === 'heavy') {
+    if (inSwing && v.atk === 'normal') {
+      // горизонтальный взмах справа налево (~115°, а не почти 180°)
+      T.rx = 0.05; T.ry = lerp(-1.0, 1.0, e); T.sx = 0; fast = true;
+      kn.trail.material.opacity = 0.3 * Math.sin(Math.PI * x01);
+      kn.trail.rotation.z = 1.5 * Math.PI - 1.0;
+    } else if (inSwing && v.atk === 'lunge') {
+      // выпад: рука с оружием выбрасывается вперёд
+      const push = sw < 0.55 ? Math.sin(sw / 0.55 * Math.PI / 2) : 1 - (sw - 0.55) / 0.45;
+      T.rx = 0; T.ry = -0.12; T.sx = 0.05; T.ax += push * 0.4; T.az += push * 0.9; T.lean = push * 0.35; fast = true;
+    } else if (inSwing && v.atk === 'heavy') {
       // сильный удар сверху вниз
-      arm.rotation.set(0, -0.08, 0);
-      sword.rotation.x = lerp(-2.5, 0.6, e);
-      ay += 0.3 * (1 - e);
-      kn.upper.rotation.x += 0.3 * e;
+      T.rx = 0; T.ry = -0.08; T.sx = lerp(-2.5, 0.6, e); T.ay += 0.3 * (1 - e); T.lean = 0.3 * e; fast = true;
     } else if (p.charge >= 0 && !p.dead) {
-      // замах: меч над головой, при полном заряде дрожит и светится
-      arm.rotation.x = lerp(arm.rotation.x, 0, sm);
-      arm.rotation.y = lerp(arm.rotation.y, -0.08, sm);
-      sword.rotation.x = lerp(sword.rotation.x, -2.5, sm);
-      ay += 0.3 * Math.min(1, p.charge * 2);
-      if (p.charge >= 1) { ax += (Math.random() - .5) * 0.04; ay += (Math.random() - .5) * 0.04; }
-    } else {
-      const restY = b > 0.5 ? -0.9 : -0.45;
-      arm.rotation.y = lerp(arm.rotation.y, restY, sm);
-      arm.rotation.x = lerp(arm.rotation.x, -0.25, sm);
-      arm.rotation.z = 0;
-      sword.rotation.x = lerp(sword.rotation.x, -0.9, sm);
+      // замах: оружие над головой, при полном заряде дрожит и светится
+      T.rx = 0; T.ry = -0.08; T.sx = -2.5; T.ay += 0.3 * Math.min(1, p.charge * 2);
+      if (p.charge >= 1) { T.ax += (Math.random() - .5) * 0.04; T.ay += (Math.random() - .5) * 0.04; }
     }
-    arm.position.set(ax, ay, az);
+    const kk = 1 - Math.pow(fast ? 1e-10 : 1e-4, dt);
+    arm.rotation.x = lerp(arm.rotation.x, T.rx, kk);
+    arm.rotation.y = lerp(arm.rotation.y, T.ry, kk);
+    arm.rotation.z = 0;
+    sword.rotation.x = lerp(sword.rotation.x, T.sx, kk);
+    arm.position.set(lerp(arm.position.x, T.ax, kk), lerp(arm.position.y, T.ay, kk), lerp(arm.position.z, T.az, kk));
+    v.lean = lerp(v.lean || 0, T.lean, kk);
+    kn.upper.rotation.x += v.lean;
     kn.bladeMat.emissive.setHex(p.charge >= 1 ? 0xb05a00 : p.charge >= 0 ? 0x553010 : 0x222428);
 
     drawLabel(kn, p.name, p.hp, p.id === myId);
@@ -955,6 +1405,11 @@ function frame(now) {
   updateFlying(now);
   updateSplats(now);
   updateSpectators(now);
+  updateShieldMeshes(dt);
+  updateFireViews(now);
+  updateHatches(now, dt);
+  updateBeastViews(dt, now);
+  updateChariot(now, dt);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -977,6 +1432,8 @@ setInterval(() => {
     st.textContent = mine.dead ? '' : mine.fallen ? '🍌 Ты поскользнулся! Вставай…' : mine.bent ? (pitch > 0 ? '🌀 Наклон вперёд — уворот от ударов' : '🌀 Прогиб назад — уворот от ударов')
       : mine.charge >= 1 ? '💥 Сильный удар готов — отпусти ЛКМ!' : mine.cd > 0 ? '' : '';
     st.style.color = mine.bent ? '#8affc1' : '#ffb347';
+    document.getElementById('curWeapon').innerHTML = `Оружие: <b>${WEAPON_INFO[mine.weapon] || ''}</b> · ${mine.shield ? '🛡️ щит в руке' : '🛡️ щит летит…'}<br>`;
+    if (mine.burning && !mine.dead) { st.textContent = '🔥 Ты горишь! Беги из огня!'; st.style.color = '#ff7a2a'; }
     const dm = document.getElementById('deadMsg');
     dm.style.display = mine.dead ? 'block' : 'none';
     if (mine.dead) dm.textContent = `💀 Ты пал! Возрождение через ${mine.respawnIn}…`;
