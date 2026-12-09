@@ -30,6 +30,11 @@
   #lockHint, #deadMsg { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); background: rgba(0,0,0,.65); padding: 10px 18px; border-radius: 8px; font-size: 16px; display: none; pointer-events: none; text-align: center; }
   #deadMsg { top: 40%; font-size: 28px; color: #ff6b6b; }
   #flash { position: fixed; inset: 0; pointer-events: none; box-shadow: inset 0 0 160px 40px rgba(255,0,0,.8); opacity: 0; transition: opacity .35s; }
+  #chargebar { height: 8px; background: rgba(0,0,0,.6); border-radius: 4px; overflow: hidden; margin-bottom: 6px; visibility: hidden; }
+  #chargefill { height: 100%; width: 0; background: #f3c969; }
+  #status { text-align: center; font-size: 14px; margin-bottom: 6px; min-height: 18px; text-shadow: 0 1px 3px #000; }
+  #controls { position: fixed; bottom: 12px; left: 12px; font-size: 12px; color: #ccc; background: rgba(0,0,0,.45); padding: 6px 10px; border-radius: 6px; line-height: 1.6; display: none; }
+  #controls b { color: #f3c969; }
 </style>
 <script type="importmap">{ "imports": { "three": "/three/three.module.js" } }</script>
 </head>
@@ -41,34 +46,65 @@
   <input id="name" maxlength="16" placeholder="Твоё имя" autofocus>
   <button id="play">В бой!</button>
   <div class="help">
-    <b>WASD</b> — движение &nbsp;·&nbsp; <b>Мышь</b> — поворот камеры<br>
-    <b>ЛКМ</b> или <b>Пробел</b> — удар мечом &nbsp;·&nbsp; <b>ПКМ</b> или <b>Shift</b> — блок щитом<br>
-    Щит держит удары только спереди · <b>Esc</b> — освободить мышь
+    <b>WASD</b> — движение &nbsp;·&nbsp; <b>Мышь</b> — камера &nbsp;·&nbsp; <b>Пробел</b> — прыжок<br>
+    <b>ЛКМ</b> — удар &nbsp;·&nbsp; <b>держать ЛКМ</b> — сильный удар &nbsp;·&nbsp; <b>E</b> — выпад<br>
+    <b>ПКМ</b> или <b>Shift</b> — блок щитом (только спереди)<br>
+    Посмотри <b>до упора вверх или вниз</b> — тело прогнётся на 90° и ты увернёшься<br>
+    от обычных ударов и выпадов. Сильный удар сверху так не обойти!
   </div>
 </div>
+<div id="controls"><b>ЛКМ</b> удар · <b>держать</b> сильный · <b>E</b> выпад · <b>Пробел</b> прыжок · <b>ПКМ</b> блок · <b>взгляд вверх/вниз до упора</b> уклон</div>
 <div id="board"></div>
 <div id="feed"></div>
 <div id="cross"></div>
 <div id="lockHint">🖱 Кликни, чтобы управлять камерой</div>
 <div id="deadMsg"></div>
-<div id="hud"><div id="hpbar"><div id="hpfill"></div></div></div>
+<div id="hud"><div id="status"></div><div id="chargebar"><div id="chargefill"></div></div><div id="hpbar"><div id="hpfill"></div></div></div>
 
 <script src="/socket.io/socket.io.js"></script>
+<script>window.HIT_SOUND = "/hit.mp3"; // звук попадания</script>
 <script type="module">
 import * as THREE from 'three';
 
 const S = 1 / 20;            // 20 единиц сервера = 1 метр
-const SWING_TIME = 220;
 const socket = io();
 
 // ---------- Состояние ----------
-let myId = null, maxHp = 100, swordRange = 75;
+let myId = null, maxHp = 100;
+let ATK = { normal: { dur: 220 }, lunge: { dur: 300 }, heavy: { dur: 380 } };
+let BEND = 1.45, MAX_PITCH = 1.52;
 let AW = 60, AH = 40;        // размер арены в метрах
 let players = [];
 const views = {};
-let yaw = 0, pitch = 0.35;   // камера
+let yaw = 0, pitch = 0.3;    // камера: pitch > 0 — смотрим вниз, < 0 — вверх
 const keys = {};
-let blockHeld = false, locked = false, joined = false;
+let blockHeld = false, locked = false, joined = false, lmbHeld = false;
+
+// ---------- Звук ----------
+let audioCtx = null, hitBuffer = null;
+async function initAudio() {
+  if (audioCtx) { audioCtx.resume(); return; }
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const data = await (await fetch(window.HIT_SOUND)).arrayBuffer();
+    hitBuffer = await audioCtx.decodeAudioData(data);
+  } catch (e) { console.warn('sound', e); }
+}
+function playHit(rate, volume) {
+  if (!audioCtx || !hitBuffer || volume <= 0.01) return;
+  const src = audioCtx.createBufferSource();
+  src.buffer = hitBuffer;
+  src.playbackRate.value = rate * (0.93 + Math.random() * 0.14);
+  const g = audioCtx.createGain(); g.gain.value = volume;
+  src.connect(g).connect(audioCtx.destination);
+  src.start();
+}
+function volumeAt(x, y) {
+  const me = players.find(p => p.id === myId);
+  if (!me) return 1;
+  const d = Math.hypot(x - me.x, y - me.y) * S;   // в метрах
+  return Math.max(0, 1 - d / 45);
+}
 
 // ---------- Three.js ----------
 const canvas = document.getElementById('c');
@@ -216,18 +252,21 @@ function makeKnight(color) {
     hip.add(box(0.34, 0.18, 0.44, leatherMat, 0, -0.86, 0.05));
     body.add(hip); legs.push(hip);
   }
+  // Верх тела — на шарнире в поясе, прогибается вперёд/назад при уклоне
+  const W = 0.95;                          // высота пояса
+  const upper = new THREE.Group(); upper.position.y = W; body.add(upper);
   // Туловище: кольчуга + цветная накидка
-  body.add(box(0.92, 0.95, 0.52, metalMat, 0, 1.42, 0));
-  body.add(box(0.96, 0.8, 0.56, teamMat, 0, 1.36, 0));
+  upper.add(box(0.92, 0.95, 0.52, metalMat, 0, 1.42 - W, 0));
+  upper.add(box(0.96, 0.8, 0.56, teamMat, 0, 1.36 - W, 0));
   body.add(box(0.98, 0.12, 0.58, leatherMat, 0, 1.0, 0));
   body.add(box(0.14, 0.1, 0.06, goldMat, 0, 1.0, 0.3));
   // Наплечники
   for (const sx of [-0.55, 0.55]) {
     const pad = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), metalMat);
-    pad.position.set(sx, 1.82, 0); body.add(pad);
+    pad.position.set(sx, 1.82 - W, 0); upper.add(pad);
   }
   // Голова и шлем
-  const head = new THREE.Group(); head.position.set(0, 2.15, 0); body.add(head);
+  const head = new THREE.Group(); head.position.set(0, 2.15 - W, 0); upper.add(head);
   head.add(new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 12), skinMat));
   const helm = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.46, 16), metalMat); helm.position.y = 0.05; head.add(helm);
   const top = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), metalMat); top.position.y = 0.28; head.add(top);
@@ -236,13 +275,14 @@ function makeKnight(color) {
   const plume = box(0.08, 0.28, 0.5, teamMat, 0, 0.62, -0.05); head.add(plume);
 
   // Правая рука с мечом (персонаж смотрит в +Z, правая сторона = -X)
-  const swordArm = new THREE.Group(); swordArm.position.set(-0.6, 1.65, 0.05); body.add(swordArm);
+  const swordArm = new THREE.Group(); swordArm.position.set(-0.6, 1.65 - W, 0.05); upper.add(swordArm);
   const arm = box(0.22, 0.22, 0.6, metalMat, 0, 0, 0.3); swordArm.add(arm);
   const sword = new THREE.Group(); sword.position.set(0, 0, 0.62); swordArm.add(sword);
   sword.add(box(0.07, 0.07, 0.3, leatherMat, 0, 0, -0.05));       // рукоять
   sword.add(box(0.42, 0.07, 0.08, goldMat, 0, 0, 0.12));          // гарда
   const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), goldMat); pommel.position.z = -0.22; sword.add(pommel);
   const blade = box(0.1, 0.03, 1.9, new THREE.MeshStandardMaterial({ color: 0xf0f4fa, metalness: 0.5, roughness: 0.2, emissive: 0x222428 }), 0, 0, 1.1);
+  const bladeMat = blade.material;
   sword.add(blade);
   const tip = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.25, 4), blade.material);
   tip.rotation.x = Math.PI / 2; tip.position.z = 2.17; sword.add(tip);
@@ -250,10 +290,10 @@ function makeKnight(color) {
   // Шлейф удара
   const trail = new THREE.Mesh(new THREE.RingGeometry(0.8, 2.9, 24, 1, 0, 2.2),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
-  trail.rotation.x = -Math.PI / 2; trail.position.y = 1.62; body.add(trail);
+  trail.rotation.x = -Math.PI / 2; trail.position.y = 1.62 - W; upper.add(trail);
 
   // Левая рука со щитом
-  const shield = new THREE.Group(); body.add(shield);
+  const shield = new THREE.Group(); upper.add(shield);
   const sBoard = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.1, 20), teamMat);
   sBoard.rotation.x = Math.PI / 2; shield.add(sBoard);
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.05, 6, 24), metalMat); shield.add(rim);
@@ -269,7 +309,7 @@ function makeKnight(color) {
   root.add(label);
 
   scene.add(root);
-  return { root, body, legs, swordArm, sword, trail, shield, label, lc, labelTex, head, labelKey: '' };
+  return { root, body, upper, legs, swordArm, sword, bladeMat, trail, shield, label, lc, labelTex, head, labelKey: '' };
 }
 
 function drawLabel(k, name, hp, isMe) {
@@ -309,13 +349,18 @@ function spawnHit(h) {
     scene.add(m);
   }
   // Цифра урона
-  const c = document.createElement('canvas'); c.width = 128; c.height = 64;
-  const g = c.getContext('2d'); g.font = 'bold 48px system-ui'; g.textAlign = 'center';
-  g.lineWidth = 6; g.strokeStyle = '#000'; g.strokeText('-' + h.dmg, 64, 48);
-  g.fillStyle = h.blocked ? '#9fd3ff' : '#ff5050'; g.fillText('-' + h.dmg, 64, 48);
+  const big = h.type === 'heavy';
+  floatText(x, z, '-' + h.dmg + (big && !h.blocked ? '!' : ''), h.blocked ? '#9fd3ff' : big ? '#ff9a00' : '#ff5050', big ? 1.6 : 1.2);
+}
+
+function floatText(x, z, text, color, size = 1.2) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d'); g.font = 'bold 46px system-ui'; g.textAlign = 'center';
+  g.lineWidth = 6; g.strokeStyle = '#000'; g.strokeText(text, 128, 48);
+  g.fillStyle = color; g.fillText(text, 128, 48);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-  s.scale.set(1.2, 0.6, 1); s.position.set(x, 3.6, z); s.renderOrder = 11;
+  s.scale.set(size * 2, size * 0.5, 1); s.position.set(x, 3.6, z); s.renderOrder = 11;
   particles.push({ m: s, v: new THREE.Vector3(0, 1.5, 0), life: 1, text: true });
   scene.add(s);
 }
@@ -339,6 +384,8 @@ function join() {
   socket.emit('join', name);
   document.getElementById('join').style.display = 'none';
   joined = true;
+  initAudio();
+  document.getElementById('controls').style.display = 'block';
   canvas.requestPointerLock?.();
 }
 try { document.getElementById('name').value = localStorage.getItem('swordName') || ''; } catch (e) {}
@@ -347,7 +394,10 @@ document.getElementById('name').onkeydown = e => { if (e.key === 'Enter') join()
 
 let worldBuilt = false;
 socket.on('welcome', d => {
-  myId = d.id; maxHp = d.maxHp; swordRange = d.swordRange;
+  myId = d.id; maxHp = d.maxHp;
+  if (d.attacks) ATK = d.attacks;
+  if (d.bendAngle) BEND = d.bendAngle;
+  if (d.maxPitch) MAX_PITCH = d.maxPitch;
   AW = d.arena.w * S; AH = d.arena.h * S;
   if (!worldBuilt) { buildWorld(); worldBuilt = true; }
   document.getElementById('hud').style.display = 'block';
@@ -355,12 +405,19 @@ socket.on('welcome', d => {
 socket.on('state', s => { players = s; });
 socket.on('hit', h => {
   spawnHit(h);
+  // Звук попадания: сильный — ниже и громче, выпад — выше, блок — тише и звонче
+  const rate = h.blocked ? 1.6 : h.type === 'heavy' ? 0.7 : h.type === 'lunge' ? 1.25 : 1;
+  const vol = (h.blocked ? 0.5 : h.type === 'heavy' ? 1 : 0.85) * volumeAt(h.x, h.y);
+  playHit(rate, vol);
   if (h.id === myId) {
     const f = document.getElementById('flash');
     f.style.transition = 'none'; f.style.opacity = h.blocked ? 0.3 : 0.8;
     requestAnimationFrame(() => { f.style.transition = 'opacity .5s'; f.style.opacity = 0; });
-    shake = h.blocked ? 0.15 : 0.4;
-  } else if (h.by === myId) shake = 0.12;
+    shake = h.blocked ? 0.15 : h.type === 'heavy' ? 0.7 : 0.4;
+  } else if (h.by === myId) shake = h.type === 'heavy' ? 0.3 : 0.12;
+});
+socket.on('dodge', d => {
+  floatText(toX(d.x), toZ(d.y), 'Уклон!', '#8affc1', 1.3);
 });
 socket.on('feed', msg => {
   const feed = document.getElementById('feed');
@@ -375,8 +432,11 @@ socket.on('disconnect', () => { for (const id in views) removeView(id); });
 // ---------- Управление ----------
 addEventListener('keydown', e => {
   if (!joined) return;
+  if (e.repeat) { if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault(); return; }
   keys[e.code] = true;
-  if (e.code === 'Space') { socket.emit('attack'); e.preventDefault(); }
+  if (e.code === 'Space') { socket.emit('jump'); e.preventDefault(); }
+  if (e.code === 'KeyE') socket.emit('lunge');
+  if (e.code === 'KeyF') socket.emit('attack');
   if (e.code.startsWith('Shift')) blockHeld = true;
   if (e.code.startsWith('Arrow')) e.preventDefault();
 });
@@ -386,19 +446,29 @@ addEventListener('keyup', e => {
 });
 canvas.addEventListener('mousedown', e => {
   if (!joined) return;
+  initAudio();
   if (!locked) { canvas.requestPointerLock?.(); return; }
-  if (e.button === 0) socket.emit('attack');
+  if (e.button === 0) { lmbHeld = true; socket.emit('charge'); }
   if (e.button === 2) blockHeld = true;
 });
-addEventListener('mouseup', e => { if (e.button === 2) blockHeld = false; });
+addEventListener('mouseup', e => {
+  if (e.button === 0 && lmbHeld) { lmbHeld = false; socket.emit('release'); }
+  if (e.button === 2) blockHeld = false;
+});
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; });
+document.addEventListener('pointerlockchange', () => {
+  locked = document.pointerLockElement === canvas;
+  if (!locked && lmbHeld) { lmbHeld = false; socket.emit('release'); }
+});
 document.addEventListener('mousemove', e => {
   if (!locked) return;
   yaw += e.movementX * 0.0025;
-  pitch = Math.max(-0.1, Math.min(1.1, pitch + e.movementY * 0.002));
+  pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch + e.movementY * 0.0025));
 });
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; blockHeld = false; });
+addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false; blockHeld = false;
+  if (lmbHeld) { lmbHeld = false; socket.emit('release'); }
+});
 
 // Отправка ввода: движение относительно направления камеры
 setInterval(() => {
@@ -409,7 +479,7 @@ setInterval(() => {
   const rx = -fz, rz = fx;                         // вправо
   let mx = fx * fwd + rx * str, my = fz * fwd + rz * str;
   const l = Math.hypot(mx, my); if (l > 1) { mx /= l; my /= l; }
-  socket.emit('input', { mx, my, angle: yaw, block: blockHeld });
+  socket.emit('input', { mx, my, angle: yaw, pitch, block: blockHeld });
 }, 1000 / 30);
 
 // ---------- Игровой цикл ----------
@@ -431,54 +501,97 @@ function frame(now) {
   for (const p of players) {
     alive.add(p.id);
     let v = views[p.id];
-    if (!v) v = views[p.id] = { x: p.x, y: p.y, angle: p.angle, k: makeKnight(p.color), deadT: 0, blockT: 0, walk: 0, swingStart: -1e9, prevSwing: -1 };
+    if (!v) v = views[p.id] = { x: p.x, y: p.y, z: p.z || 0, angle: p.angle, pitch: p.pitch || 0, k: makeKnight(p.color), deadT: 0, blockT: 0, bendT: 0, walk: 0, swingStart: -1e9, prevSwing: -1, atk: 'normal' };
     if (Math.hypot(p.x - v.x, p.y - v.y) > 150) { v.x = p.x; v.y = p.y; }
     const ox = v.x, oy = v.y;
     v.x = lerp(v.x, p.x, k); v.y = lerp(v.y, p.y, k);
+    v.z = lerp(v.z, p.z || 0, 1 - Math.pow(0.00001, dt));
     v.angle = p.id === myId ? yaw : lerpAngle(v.angle, p.angle, k);
+    v.pitch = p.id === myId ? pitch : lerp(v.pitch, p.pitch || 0, k);
     const kn = v.k;
+    const sm = 1 - Math.pow(0.001, dt);   // скорость сглаживания анимаций
 
-    kn.root.position.set(toX(v.x), 0, toZ(v.y));
+    kn.root.position.set(toX(v.x), v.z, toZ(v.y));
     kn.root.rotation.y = Math.PI / 2 - v.angle;
 
     // Смерть: рыцарь падает
-    v.deadT = lerp(v.deadT, p.dead ? 1 : 0, 1 - Math.pow(0.001, dt));
+    v.deadT = lerp(v.deadT, p.dead ? 1 : 0, sm);
     kn.body.rotation.x = -Math.PI / 2 * v.deadT;
     kn.body.position.y = 0.25 * v.deadT;
     kn.label.visible = !p.dead;
 
-    // Ходьба
+    // Ходьба и прыжок
     const speed = Math.hypot(v.x - ox, v.y - oy) / Math.max(dt, 0.001);
     const moving = Math.min(1, speed / 150);
+    const air = v.z > 0.05;
     v.walk += dt * 11 * moving;
-    kn.legs[0].rotation.x = Math.sin(v.walk) * 0.6 * moving;
-    kn.legs[1].rotation.x = -Math.sin(v.walk) * 0.6 * moving;
-    kn.body.position.y += Math.abs(Math.sin(v.walk)) * 0.06 * moving;
+    if (air) {
+      kn.legs[0].rotation.x = lerp(kn.legs[0].rotation.x, -0.7, sm);
+      kn.legs[1].rotation.x = lerp(kn.legs[1].rotation.x, 0.4, sm);
+    } else {
+      kn.legs[0].rotation.x = Math.sin(v.walk) * 0.6 * moving;
+      kn.legs[1].rotation.x = -Math.sin(v.walk) * 0.6 * moving;
+      kn.body.position.y += Math.abs(Math.sin(v.walk)) * 0.06 * moving;
+    }
+
+    // Прогиб тела: вниз до упора — наклон вперёд на 90°, вверх до упора — назад на 90°
+    const ap = Math.abs(v.pitch);
+    let bt = Math.min(1, Math.max(0, (ap - 0.6) / (BEND - 0.6)));
+    bt = bt * bt * (3 - 2 * bt);
+    kn.upper.rotation.x = Math.sign(v.pitch) * bt * Math.PI / 2 * (1 - v.deadT);
 
     // Блок щитом
     v.blockT = lerp(v.blockT, p.blocking ? 1 : 0, 1 - Math.pow(0.0001, dt));
     const b = v.blockT;
-    kn.shield.position.set(lerp(0.72, 0.1, b), lerp(1.25, 1.55, b), lerp(0.05, 0.75, b));
+    kn.shield.position.set(lerp(0.72, 0.1, b), lerp(0.30, 0.60, b), lerp(0.05, 0.75, b));
     kn.shield.rotation.y = lerp(Math.PI / 2 - 0.3, 0, b);
 
-    // Взмах мечом (сглаживаем по локальному времени)
-    if (p.swing >= 0 && v.prevSwing < 0) v.swingStart = now - p.swing * SWING_TIME;
+    // Атаки (сглаживаем по локальному времени)
+    if (p.swing >= 0 && (v.prevSwing < 0 || p.swing < v.prevSwing || p.atk !== v.atk)) {
+      v.atk = p.atk;
+      v.swingStart = now - p.swing * (ATK[p.atk] || ATK.normal).dur;
+    }
     v.prevSwing = p.swing;
-    const sw = (now - v.swingStart) / SWING_TIME;
-    if (sw >= 0 && sw <= 1) {
-      const e = 1 - Math.pow(1 - sw, 2);
-      kn.swordArm.rotation.y = lerp(-1.25, 1.25, e);
-      kn.swordArm.rotation.x = 0.05;
-      kn.sword.rotation.x = 0;
+    const arm = kn.swordArm, sword = kn.sword;
+    const sw = (now - v.swingStart) / (ATK[v.atk] || ATK.normal).dur;
+    const e = 1 - Math.pow(1 - Math.min(1, Math.max(0, sw)), 2);
+    let ax = -0.6, ay = 0.70, az = 0.05;
+    kn.trail.material.opacity = 0;
+    if (sw >= 0 && sw <= 1 && v.atk === 'normal') {
+      // горизонтальный взмах справа налево
+      arm.rotation.set(0.05, lerp(-1.25, 1.25, e), 0);
+      sword.rotation.x = 0;
       kn.trail.material.opacity = 0.35 * (1 - sw);
-      kn.trail.rotation.z = 1.5 * Math.PI - 1.1;   // дуга удара перед рыцарем
+      kn.trail.rotation.z = 1.5 * Math.PI - 1.1;
+    } else if (sw >= 0 && sw <= 1 && v.atk === 'lunge') {
+      // выпад: рука с мечом выбрасывается вперёд
+      const push = sw < 0.6 ? Math.sin(sw / 0.6 * Math.PI / 2) : 1 - (sw - 0.6) / 0.4;
+      arm.rotation.set(0, -0.12, 0);
+      sword.rotation.x = 0.05;
+      ax += push * 0.4; az += push * 0.9;
+      kn.upper.rotation.x += push * 0.35;
+    } else if (sw >= 0 && sw <= 1 && v.atk === 'heavy') {
+      // сильный удар сверху вниз
+      arm.rotation.set(0, -0.08, 0);
+      sword.rotation.x = lerp(-2.5, 0.6, e);
+      ay += 0.3 * (1 - e);
+      kn.upper.rotation.x += 0.3 * e;
+    } else if (p.charge >= 0 && !p.dead) {
+      // замах: меч над головой, при полном заряде дрожит и светится
+      arm.rotation.x = lerp(arm.rotation.x, 0, sm);
+      arm.rotation.y = lerp(arm.rotation.y, -0.08, sm);
+      sword.rotation.x = lerp(sword.rotation.x, -2.5, sm);
+      ay += 0.3 * Math.min(1, p.charge * 2);
+      if (p.charge >= 1) { ax += (Math.random() - .5) * 0.04; ay += (Math.random() - .5) * 0.04; }
     } else {
       const restY = b > 0.5 ? -0.9 : -0.45;
-      kn.swordArm.rotation.y = lerp(kn.swordArm.rotation.y, restY, 1 - Math.pow(0.001, dt));
-      kn.swordArm.rotation.x = lerp(kn.swordArm.rotation.x, -0.25, 1 - Math.pow(0.001, dt));
-      kn.sword.rotation.x = lerp(kn.sword.rotation.x, -0.9, 1 - Math.pow(0.001, dt));
-      kn.trail.material.opacity = 0;
+      arm.rotation.y = lerp(arm.rotation.y, restY, sm);
+      arm.rotation.x = lerp(arm.rotation.x, -0.25, sm);
+      arm.rotation.z = 0;
+      sword.rotation.x = lerp(sword.rotation.x, -0.9, sm);
     }
+    arm.position.set(ax, ay, az);
+    kn.bladeMat.emissive.setHex(p.charge >= 1 ? 0xb05a00 : p.charge >= 0 ? 0x553010 : 0x222428);
 
     drawLabel(kn, p.name, p.hp, p.id === myId);
     // свою табличку не показываем, у нас есть HUD
@@ -486,23 +599,22 @@ function frame(now) {
   }
   for (const id in views) if (!alive.has(id)) removeView(id);
 
-  // Камера от третьего лица
+  // Камера от третьего лица: вращается вокруг рыцаря, вверх и вниз почти до 90°
   const me = views[myId];
   if (me) {
     const fx = Math.cos(yaw), fz = Math.sin(yaw), rx = -fz, rz = fx;
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const dx = fx * cp, dy = -sp, dz = fz * cp;      // направление взгляда
     const px = toX(me.x), pz = toZ(me.y);
     const dist = 6.5, sh = 0.9;
-    camTarget.set(px + rx * sh, 2.0, pz + rz * sh);
-    camera.position.set(
-      camTarget.x - fx * dist * Math.cos(pitch),
-      camTarget.y + dist * Math.sin(pitch) + 0.4,
-      camTarget.z - fz * dist * Math.cos(pitch));
+    camTarget.set(px + rx * sh, 2.0 + me.z, pz + rz * sh);
+    camera.position.set(camTarget.x - dx * dist, Math.max(0.35, camTarget.y - dy * dist), camTarget.z - dz * dist);
     if (shake > 0) {
       camera.position.x += (Math.random() - .5) * shake;
       camera.position.y += (Math.random() - .5) * shake;
       shake = Math.max(0, shake - dt * 1.5);
     }
-    camera.lookAt(camTarget.x + fx * 4, camTarget.y + 0.3 - pitch * 1.2, camTarget.z + fz * 4);
+    camera.lookAt(camTarget.x + dx * 8, camTarget.y + dy * 8, camTarget.z + dz * 8);
   } else if (worldBuilt) {
     // Пока не вошли — облёт арены
     const t = now / 1000 * 0.1;
@@ -529,6 +641,16 @@ setInterval(() => {
     const f = mine.hp / maxHp, el = document.getElementById('hpfill');
     el.style.width = (f * 100) + '%';
     el.style.background = f > 0.5 ? '#4cd964' : f > 0.25 ? '#ffcc00' : '#ff3b30';
+    // Заряд сильного удара
+    const cb = document.getElementById('chargebar'), cf = document.getElementById('chargefill');
+    cb.style.visibility = mine.charge >= 0 ? 'visible' : 'hidden';
+    cf.style.width = Math.max(0, mine.charge) * 100 + '%';
+    cf.style.background = mine.charge >= 1 ? '#ff8a00' : '#f3c969';
+    // Статус: уклон / заряжено / прыжок
+    const st = document.getElementById('status');
+    st.textContent = mine.dead ? '' : mine.bent ? (pitch > 0 ? '🌀 Наклон вперёд — уворот от ударов' : '🌀 Прогиб назад — уворот от ударов')
+      : mine.charge >= 1 ? '💥 Сильный удар готов — отпусти ЛКМ!' : mine.cd > 0 ? '' : '';
+    st.style.color = mine.bent ? '#8affc1' : '#ffb347';
     const dm = document.getElementById('deadMsg');
     dm.style.display = mine.dead ? 'block' : 'none';
     if (mine.dead) dm.textContent = `💀 Ты пал! Возрождение через ${mine.respawnIn}…`;
