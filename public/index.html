@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Арена мечей</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #14110f; overflow: hidden; font-family: system-ui, sans-serif; color: #eee; user-select: none; }
+  canvas { display: block; cursor: crosshair; }
+  #join {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle, #2a2118 0%, #0d0b09 100%); z-index: 10; gap: 18px;
+  }
+  #join h1 { font-size: 48px; letter-spacing: 2px; color: #f3c969; text-shadow: 0 4px 20px #000; }
+  #join input { padding: 12px 18px; font-size: 20px; border-radius: 8px; border: 2px solid #f3c969; background: #1d1812; color: #fff; text-align: center; outline: none; }
+  #join button { padding: 12px 40px; font-size: 20px; border-radius: 8px; border: none; background: #f3c969; color: #1d1812; font-weight: bold; cursor: pointer; }
+  #join button:hover { background: #ffd98a; }
+  .help { color: #aaa; font-size: 15px; line-height: 1.8; text-align: center; }
+  .help b { color: #f3c969; }
+  #board { position: fixed; top: 12px; right: 12px; background: rgba(0,0,0,.55); padding: 10px 14px; border-radius: 8px; min-width: 190px; font-size: 14px; }
+  #board h3 { color: #f3c969; margin-bottom: 6px; font-size: 15px; }
+  #board .row { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
+  #feed { position: fixed; top: 12px; left: 12px; font-size: 14px; }
+  #feed div { background: rgba(0,0,0,.55); padding: 4px 10px; border-radius: 6px; margin-bottom: 4px; transition: opacity 1s; }
+</style>
+</head>
+<body>
+<div id="join">
+  <h1>⚔️ Арена мечей</h1>
+  <input id="name" maxlength="16" placeholder="Твоё имя" autofocus>
+  <button id="play">В бой!</button>
+  <div class="help">
+    <b>WASD</b> / стрелки — движение &nbsp;·&nbsp; <b>Мышь</b> — направление<br>
+    <b>ЛКМ</b> или <b>Пробел</b> — удар мечом &nbsp;·&nbsp; <b>ПКМ</b> или <b>Shift</b> — блок щитом<br>
+    Блок поглощает почти весь урон спереди, но замедляет
+  </div>
+</div>
+<canvas id="c"></canvas>
+<div id="board"></div>
+<div id="feed"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const socket = io();
+
+let myId = null, arena = { w: 1200, h: 800 }, swordRange = 75, maxHp = 100;
+let players = [];               // последнее состояние с сервера
+const view = {};                // сглаженные позиции для отрисовки
+const effects = [];             // искры от ударов
+let scale = 1, offX = 0, offY = 0;
+const mouse = { x: 0, y: 0 };
+const input = { up: false, down: false, left: false, right: false, angle: 0, block: false };
+const keys = {};
+
+// ---------- Вход ----------
+function join() {
+  const name = document.getElementById('name').value || 'Воин';
+  try { localStorage.setItem('swordName', name); } catch (e) {}
+  socket.emit('join', name);
+  document.getElementById('join').style.display = 'none';
+}
+try { document.getElementById('name').value = localStorage.getItem('swordName') || ''; } catch (e) {}
+document.getElementById('play').onclick = join;
+document.getElementById('name').onkeydown = e => { if (e.key === 'Enter') join(); };
+
+socket.on('welcome', d => { myId = d.id; arena = d.arena; swordRange = d.swordRange; maxHp = d.maxHp; resize(); });
+socket.on('state', s => { players = s; });
+socket.on('hit', h => {
+  for (let i = 0; i < (h.blocked ? 8 : 14); i++) {
+    const a = Math.random() * Math.PI * 2, sp = 60 + Math.random() * 180;
+    effects.push({ x: h.x, y: h.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, color: h.blocked ? '#9fd3ff' : '#ff4444' });
+  }
+  effects.push({ text: '-' + h.dmg, x: h.x, y: h.y - 30, life: 1, color: h.blocked ? '#9fd3ff' : '#ff6060' });
+});
+socket.on('feed', msg => {
+  const feed = document.getElementById('feed');
+  const el = document.createElement('div');
+  el.textContent = msg;
+  feed.appendChild(el);
+  setTimeout(() => el.style.opacity = 0, 4000);
+  setTimeout(() => el.remove(), 5000);
+  while (feed.children.length > 6) feed.firstChild.remove();
+});
+
+// ---------- Управление ----------
+const keyMap = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
+addEventListener('keydown', e => {
+  if (document.getElementById('join').style.display !== 'none') return;
+  if (keyMap[e.code]) { input[keyMap[e.code]] = true; e.preventDefault(); }
+  if (e.code === 'Space') { socket.emit('attack'); e.preventDefault(); }
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.block = true;
+});
+addEventListener('keyup', e => {
+  if (keyMap[e.code]) input[keyMap[e.code]] = false;
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.block = false;
+});
+canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+canvas.addEventListener('mousedown', e => {
+  if (e.button === 0) socket.emit('attack');
+  if (e.button === 2) input.block = true;
+});
+addEventListener('mouseup', e => { if (e.button === 2) input.block = false; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('blur', () => { for (const k in input) if (typeof input[k] === 'boolean') input[k] = false; });
+
+// Отправляем ввод 30 раз в секунду
+setInterval(() => {
+  if (!myId) return;
+  const me = view[myId];
+  if (me) {
+    const wx = (mouse.x - offX) / scale, wy = (mouse.y - offY) / scale;
+    input.angle = Math.atan2(wy - me.y, wx - me.x);
+  }
+  socket.emit('input', input);
+}, 1000 / 30);
+
+// ---------- Отрисовка ----------
+function resize() {
+  canvas.width = innerWidth; canvas.height = innerHeight;
+  scale = Math.min(innerWidth / (arena.w + 40), innerHeight / (arena.h + 40));
+  offX = (innerWidth - arena.w * scale) / 2;
+  offY = (innerHeight - arena.h * scale) / 2;
+}
+addEventListener('resize', resize); resize();
+
+function drawArena() {
+  ctx.fillStyle = '#3b2f22';
+  ctx.fillRect(0, 0, arena.w, arena.h);
+  // плитка пола
+  ctx.strokeStyle = 'rgba(0,0,0,.18)'; ctx.lineWidth = 2;
+  for (let x = 0; x <= arena.w; x += 80) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, arena.h); ctx.stroke(); }
+  for (let y = 0; y <= arena.h; y += 80) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(arena.w, y); ctx.stroke(); }
+  // центральный круг
+  ctx.strokeStyle = 'rgba(243,201,105,.25)'; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.arc(arena.w / 2, arena.h / 2, 140, 0, Math.PI * 2); ctx.stroke();
+  // стены
+  ctx.strokeStyle = '#6b5436'; ctx.lineWidth = 14;
+  ctx.strokeRect(-7, -7, arena.w + 14, arena.h + 14);
+}
+
+function drawPlayer(p, v) {
+  const x = v.x, y = v.y;
+  if (p.dead) {
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#555';
+    ctx.beginPath(); ctx.arc(x, y, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ccc'; ctx.font = 'bold 16px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('💀 ' + p.respawnIn, x, y + 6);
+    return;
+  }
+
+  // Тень
+  ctx.fillStyle = 'rgba(0,0,0,.35)';
+  ctx.beginPath(); ctx.ellipse(x + 4, y + 8, 22, 14, 0, 0, Math.PI * 2); ctx.fill();
+
+  // Меч: во время взмаха проходит дугу от -60° до +60°
+  let swordAngle = v.angle + 0.9;
+  if (p.swing >= 0) swordAngle = v.angle - 1.1 + p.swing * 2.2;
+  if (p.blocking) swordAngle = v.angle + 1.6;
+
+  // След взмаха
+  if (p.swing >= 0) {
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.35 * (1 - p.swing)) + ')';
+    ctx.beginPath(); ctx.moveTo(x, y);
+    ctx.arc(x, y, swordRange, v.angle - 1.1, swordAngle); ctx.closePath(); ctx.fill();
+  }
+
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(swordAngle);
+  ctx.fillStyle = '#d9d9e0'; ctx.fillRect(22, -3, swordRange - 22, 6);   // клинок
+  ctx.beginPath(); ctx.moveTo(swordRange, -3); ctx.lineTo(swordRange + 10, 0); ctx.lineTo(swordRange, 3); ctx.fill();
+  ctx.fillStyle = '#c9a227'; ctx.fillRect(18, -9, 5, 18);                // гарда
+  ctx.fillStyle = '#5a3d1e'; ctx.fillRect(8, -3, 10, 6);                 // рукоять
+  ctx.restore();
+
+  // Тело
+  ctx.fillStyle = p.color;
+  ctx.strokeStyle = p.id === myId ? '#fff' : 'rgba(0,0,0,.6)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(x, y, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // Глаза — смотрят по направлению
+  for (const s of [-0.45, 0.45]) {
+    const ex = x + Math.cos(v.angle + s) * 11, ey = y + Math.sin(v.angle + s) * 11;
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex, ey, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(ex + Math.cos(v.angle) * 1.5, ey + Math.sin(v.angle) * 1.5, 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Щит при блоке
+  if (p.blocking) {
+    ctx.strokeStyle = '#9fd3ff'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(x, y, 32, v.angle - 0.9, v.angle + 0.9); ctx.stroke();
+    ctx.lineCap = 'butt';
+  }
+
+  // Имя и HP
+  ctx.textAlign = 'center'; ctx.font = 'bold 14px system-ui';
+  ctx.fillStyle = '#000'; ctx.fillText(p.name, x + 1, y - 41);
+  ctx.fillStyle = '#fff'; ctx.fillText(p.name, x, y - 42);
+  ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(x - 25, y - 36, 50, 7);
+  const hpFrac = p.hp / maxHp;
+  ctx.fillStyle = hpFrac > 0.5 ? '#4cd964' : hpFrac > 0.25 ? '#ffcc00' : '#ff3b30';
+  ctx.fillRect(x - 25, y - 36, 50 * hpFrac, 7);
+}
+
+let lastFrame = performance.now();
+function frame(t) {
+  const dt = Math.min((t - lastFrame) / 1000, 0.05);
+  lastFrame = t;
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#14110f'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scale, 0, 0, scale, offX, offY);
+  drawArena();
+
+  // Сглаживание: плавно подтягиваем позиции к серверным
+  const k = 1 - Math.pow(0.0001, dt);
+  const alive = new Set();
+  for (const p of players) {
+    alive.add(p.id);
+    const v = view[p.id] || (view[p.id] = { x: p.x, y: p.y, angle: p.angle });
+    if (Math.hypot(p.x - v.x, p.y - v.y) > 150) { v.x = p.x; v.y = p.y; } // телепорт при возрождении
+    v.x += (p.x - v.x) * k; v.y += (p.y - v.y) * k;
+    // для своего игрока угол берём сразу с мыши — отзывчивее
+    v.angle = p.id === myId ? input.angle : p.angle;
+  }
+  for (const id in view) if (!alive.has(id)) delete view[id];
+
+  // Сначала мёртвые, потом живые, свой — сверху
+  const sorted = [...players].sort((a, b) => (a.dead - b.dead) || ((a.id === myId) - (b.id === myId)));
+  for (const p of sorted) drawPlayer(p, view[p.id]);
+
+  // Эффекты
+  for (let i = effects.length - 1; i >= 0; i--) {
+    const e = effects[i];
+    e.life -= dt * 1.8;
+    if (e.life <= 0) { effects.splice(i, 1); continue; }
+    ctx.globalAlpha = e.life;
+    if (e.text) {
+      e.y -= 40 * dt;
+      ctx.fillStyle = e.color; ctx.font = 'bold 18px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText(e.text, e.x, e.y);
+    } else {
+      e.x += e.vx * dt; e.y += e.vy * dt;
+      ctx.fillStyle = e.color; ctx.fillRect(e.x - 2, e.y - 2, 4, 4);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Таблица лидеров
+setInterval(() => {
+  const rows = [...players].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
+    .map(p => `<div class="row" style="${p.id === myId ? 'font-weight:bold' : ''}"><span style="color:${p.color}">● ${escapeHtml(p.name)}</span><span>${p.kills} / ${p.deaths}</span></div>`).join('');
+  document.getElementById('board').innerHTML = `<h3>Победы / Смерти</h3>${rows || '<div>Пусто</div>'}`;
+}, 300);
+
+function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+</script>
+</body>
+</html>
