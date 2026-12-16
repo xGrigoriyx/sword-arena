@@ -46,6 +46,13 @@ const MAX_PITCH = 1.52;
 const JUMP_V = 7;             // скорость прыжка (м/с)
 const GRAVITY = 22;
 
+// Реактивный ранец: даётся за серию убийств
+const JET_STREAK = Number(process.env.JET_STREAK) || 3;          // убийств подряд (игроки и звери) без смерти
+const JET_TIME = 10000;        // сколько длится полёт
+const JET_SPEED = 1.9;         // во сколько раз быстрее бега
+const JET_DMG = 30;            // удар мечом-тараном
+const JET_MIN_Z = 0.4, JET_MAX_Z = 7, JET_START_Z = 1.3;
+
 const COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#9b59b6', '#e67e22', '#1abc9c', '#ff6b9d'];
 const players = {};
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -131,6 +138,20 @@ function killPlayer(t, now) {
   t.respawnAt = now + RESPAWN_TIME;
   t.charging = false;
   t.fallenUntil = 0;
+  t.streak = 0;
+  t.hasJetpack = false;
+  t.flyUntil = 0;
+}
+
+// Засчитать убийство в серию; за каждые JET_STREAK — ранец
+function addStreak(p, now) {
+  if (!p || p.dead) return;
+  p.streak = (p.streak || 0) + 1;
+  if (p.streak % JET_STREAK === 0 && !p.hasJetpack && !(now < p.flyUntil)) {
+    p.hasJetpack = true;
+    io.emit('jetReady', { id: p.id });
+    io.emit('feed', `🚀 ${p.name} получил реактивный ранец! (серия ${p.streak})`);
+  }
 }
 
 // Урон от окружения (колесница, звери, огонь, щит)
@@ -147,18 +168,19 @@ function envDamage(t, dmg, now, cause, attacker) {
   io.emit('dmg', { id: t.id, x: t.x, y: t.y, dmg, cause, killed });
   if (killed) {
     killPlayer(t, now);
-    if (attacker) { attacker.kills++; io.emit('feed', `🛡️ ${attacker.name} сбил щитом ${t.name}`); }
+    if (attacker) { attacker.kills++; io.emit('feed', cause === 'jet' ? `🚀 ${attacker.name} насадил на меч ${t.name}` : `🛡️ ${attacker.name} сбил щитом ${t.name}`); addStreak(attacker, now); }
     else io.emit('feed', ENV_FEED[cause] ? ENV_FEED[cause](t.name) : `💀 ${t.name} погиб`);
   }
 }
-function damageBeast(b, dmg, now, killerName, kx, ky) {
+function damageBeast(b, dmg, now, killer, kx, ky) {
   b.hp -= dmg;
   if (kx !== undefined) { b.vx += kx; b.vy += ky; }
   io.emit('bhit', { id: b.id, x: b.x, y: b.y, dmg });
   if (b.hp <= 0) {
     beasts = beasts.filter(x => x !== b);
     io.emit('bdie', { id: b.id, x: b.x, y: b.y });
-    io.emit('feed', killerName ? `⚔️ ${killerName} убил: ${BEASTS[b.kind].name}` : `💀 ${BEASTS[b.kind].name} погиб`);
+    io.emit('feed', killer ? `⚔️ ${killer.name} убил: ${BEASTS[b.kind].name}` : `💀 ${BEASTS[b.kind].name} погиб`);
+    addStreak(killer, now);
     io.emit('boo', { side: 0, x: b.x, y: b.y, laugh: true });
   }
 }
@@ -313,7 +335,7 @@ function updateShields(now, dt) {
       if (Math.hypot(b.x - s.x, b.y - s.y) > 40) continue;
       s.hit.add('b' + b.id);
       const a = Math.atan2(b.y - s.y, b.x - s.x);
-      damageBeast(b, SHIELD_DMG * 1.5, now, owner.name, Math.cos(a) * 400, Math.sin(a) * 400);
+      damageBeast(b, SHIELD_DMG * 1.5, now, owner, Math.cos(a) * 400, Math.sin(a) * 400);
       if (s.phase === 'out') s.phase = 'back';
     }
   }
@@ -441,6 +463,37 @@ function updateBeasts(now, dt) {
   }
 }
 
+// Таран мечом в полёте: острие вытянуто вперёд
+function jetRam(p, now) {
+  const fx = Math.cos(p.angle), fy = Math.sin(p.angle);
+  const tryHit = (tx, ty, tz, key) => {
+    const rx = tx - p.x, ry = ty - p.y;
+    const along = rx * fx + ry * fy, side = Math.abs(-rx * fy + ry * fx);
+    if (along < 0 || along > 120 || side > 34) return false;
+    if (Math.abs(tz - p.z) > 1.5) return false;
+    if (p.ramHits[key] > now) return false;
+    p.ramHits[key] = now + 900;
+    return true;
+  };
+  for (const t of Object.values(players)) {
+    if (t.id === p.id || t.dead || !tryHit(t.x, t.y, t.z, t.id)) continue;
+    const toAttacker = Math.atan2(p.y - t.y, p.x - t.x);
+    const blocked = t.blocking && angleDiff(toAttacker, t.angle) < Math.PI / 2.5;
+    t.vx += fx * (blocked ? 200 : 500); t.vy += fy * (blocked ? 200 : 500);
+    if (blocked) {
+      t.hp = Math.max(1, t.hp - 8);
+      io.emit('hit', { id: t.id, by: p.id, x: t.x, y: t.y, blocked: true, dmg: 8, type: 'jet', killed: false });
+    } else {
+      t.fallenUntil = Math.max(t.fallenUntil, now + 900);
+      envDamage(t, JET_DMG, now, 'jet', p);
+    }
+  }
+  for (const b of [...beasts]) {
+    if (now < b.emergeUntil || !tryHit(b.x, b.y, 0, 'b' + b.id)) continue;
+    damageBeast(b, JET_DMG * 1.5, now, p, fx * 500, fy * 500);
+  }
+}
+
 function randomSpawn() {
   return {
     x: PLAYER_R + Math.random() * (ARENA_W - PLAYER_R * 2),
@@ -515,6 +568,7 @@ function doAttack(p, type, now) {
       p.kills++;
       const how = type === 'heavy' ? 'раздавил' : type === 'lunge' ? 'проткнул' : 'победил';
       io.emit('feed', `⚔️ ${p.name} ${how} ${t.name}`);
+      addStreak(p, now);
     }
   }
   // по зверям
@@ -525,12 +579,12 @@ function doAttack(p, type, now) {
     const toTarget = Math.atan2(dy, dx);
     if (angleDiff(toTarget, p.angle) > A.arc / 2) continue;
     const kb = KNOCKBACK * A.kb * 4;
-    damageBeast(b, A.dmg, now, p.name, Math.cos(toTarget) * kb, Math.sin(toTarget) * kb);
+    damageBeast(b, A.dmg, now, p, Math.cos(toTarget) * kb, Math.sin(toTarget) * kb);
   }
 }
 
 function canAttack(p, now) {
-  return !p.dead && !p.blocking && !p.bent && now >= p.nextAttack && now >= p.fallenUntil;
+  return !(now < p.flyUntil) && !p.dead && !p.blocking && !p.bent && now >= p.nextAttack && now >= p.fallenUntil;
 }
 
 io.on('connection', (socket) => {
@@ -552,10 +606,10 @@ io.on('connection', (socket) => {
       kills: 0, deaths: 0,
       atk: 'normal', atkDur: 260, swingStart: 0, nextAttack: 0, nextWeapon: 0,
       charging: false, chargeStart: 0, blockBrokenUntil: 0, fallenUntil: 0, burningUntil: 0,
-      hasShield: true,
+      hasShield: true, streak: 0, hasJetpack: !!process.env.GIVE_JET, flyUntil: 0, ramHits: {},
       blocking: false, bent: false, dead: false, respawnAt: 0,
       vx: 0, vy: 0, // отбрасывание и рывки
-      input: { mx: 0, my: 0, angle: 0, pitch: 0, block: false },
+      input: { mx: 0, my: 0, angle: 0, pitch: 0, block: false, fly: 0 },
     };
     socket.emit('welcome', {
       id: socket.id, arena: { w: ARENA_W, h: ARENA_H }, maxHp: MAX_HP,
@@ -585,6 +639,7 @@ io.on('connection', (socket) => {
     p.input.mx = mx;
     p.input.my = my;
     p.input.block = !!inp.block;
+    p.input.fly = Math.max(-1, Math.min(1, Number(inp.fly) || 0));
     if (Number.isFinite(inp.angle)) p.input.angle = inp.angle;
     if (Number.isFinite(inp.pitch)) p.input.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, inp.pitch));
   });
@@ -634,6 +689,21 @@ io.on('connection', (socket) => {
     io.emit('shieldThrow', { id: p.id, x: p.x, y: p.y });
   });
 
+  // Запуск реактивного ранца
+  socket.on('jetpack', () => {
+    const p = players[socket.id];
+    const now = Date.now();
+    if (!p || p.dead || !p.hasJetpack || now < p.flyUntil) return;
+    p.hasJetpack = false;
+    p.flyUntil = now + JET_TIME;
+    p.fallenUntil = 0;
+    p.charging = false;
+    p.z = Math.max(p.z, 0.2);
+    p.flyZ = JET_START_Z;
+    p.ramHits = {};
+    io.emit('jetLaunch', { id: p.id, x: p.x, y: p.y, dur: JET_TIME });
+  });
+
   socket.on('jump', () => {
     const p = players[socket.id];
     if (!p || p.dead || p.z > 0.01 || Date.now() < p.fallenUntil) return;
@@ -666,14 +736,16 @@ setInterval(() => {
       continue;
     }
 
-    const fallen = now < p.fallenUntil;   // лежит после банана / колесницы
+    const fallen = now < p.fallenUntil && !(now < p.flyUntil);   // лежит после банана / колесницы
     if (!fallen) p.angle = p.input.angle;
     p.pitch = p.input.pitch;
-    p.bent = !fallen && Math.abs(p.pitch) >= BEND_ANGLE;
-    p.blocking = !fallen && p.hasShield && p.input.block && !p.bent && !isSwinging(p, now) && now >= p.blockBrokenUntil;
+    p.bent = !fallen && !(now < p.flyUntil) && Math.abs(p.pitch) >= BEND_ANGLE;
+    p.blocking = !fallen && !(now < p.flyUntil) && p.hasShield && p.input.block && !p.bent && !isSwinging(p, now) && now >= p.blockBrokenUntil;
     if (p.blocking || fallen) p.charging = false;
 
+    const flying = now < p.flyUntil;
     let speed = SPEED * (WEAPONS[p.weapon] || WEAPONS.sword).speed;
+    if (flying) speed = SPEED * JET_SPEED;
     if (p.blocking) speed *= 0.5;
     if (p.charging) speed *= 0.6;
     if (p.bent) speed *= 0.45;
@@ -684,9 +756,17 @@ setInterval(() => {
     const fr = Math.pow(0.82, dt * 30); // затухание отбрасывания
     p.vx *= fr; p.vy *= fr;
 
-    p.vz -= GRAVITY * dt;
-    p.z += p.vz * dt;
-    if (p.z <= 0) { p.z = 0; p.vz = 0; }
+    if (flying) {
+      // летим: Пробел — выше, C — ниже
+      p.flyZ = Math.max(JET_MIN_Z, Math.min(JET_MAX_Z, (p.flyZ || JET_START_Z) + p.input.fly * 4 * dt));
+      p.z += (p.flyZ - p.z) * Math.min(1, dt * 6);
+      p.vz = 0;
+      jetRam(p, now);
+    } else {
+      p.vz -= GRAVITY * dt;
+      p.z += p.vz * dt;
+      if (p.z <= 0) { p.z = 0; p.vz = 0; }
+    }
 
     p.x = clampX(p.x);
     p.y = clampY(p.y);
@@ -732,6 +812,7 @@ setInterval(() => {
       charge: p.charging ? Math.min(1, (now - p.chargeStart) / HEAVY_CHARGE) : -1,
       blocking: p.blocking, bent: p.bent, dead: p.dead, fallen: now < p.fallenUntil,
       shield: p.hasShield, burning: now < p.burningUntil,
+      jet: p.hasJetpack, fly: Math.max(0, p.flyUntil - now), streak: p.streak,
       respawnIn: p.dead ? Math.ceil((p.respawnAt - now) / 1000) : 0,
       cd: Math.max(0, p.nextAttack - now),
     })),
