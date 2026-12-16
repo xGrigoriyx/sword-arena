@@ -69,7 +69,7 @@
     <b>ПКМ</b>/<b>Shift</b> — блок щитом · <b>1–5</b> — сменить оружие<br>
     🚀 <b>3 убийства подряд</b> — реактивный ранец: <b>R</b> — взлететь на 10 с, <b>Пробел</b>/<b>C</b> — выше/ниже<br>
     Посмотри <b>до упора вверх или вниз</b> — тело прогнётся на 90° и ты увернёшься от ударов<br>
-    🍌🥚🪨🍾 Зрители кидают бананы, яйца, камни и коктейли Молотова · 🐎 колесница · 🐺🐗 звери из люков
+    🍌🥚🪨🍾 Гиганты за стенами кидают бананы, яйца, камни и коктейли Молотова · 🐎 колесница · 🐺🐗 звери из люков
   </div>
 </div>
 <button id="musicBtn">🎵 Музыка: вкл (M)</button>
@@ -438,22 +438,6 @@ function buildWorld() {
     b.position.set(x, 1.9, z); b.rotation.y = r; scene.add(b);
   });
 
-  // Деревянные трибуны за северной и южной стенами (4 ряда ступенек)
-  const woodMat = new THREE.MeshStandardMaterial({ map: stoneTexture([120, 82, 50], 2, 14, 1), roughness: 0.95 });
-  const rows = 4;
-  for (const side of [-1, 1]) {
-    for (let r = 0; r < rows; r++) {
-      const h = 0.8 + r * 1.0;
-      const step = new THREE.Mesh(new THREE.BoxGeometry(54, h, 1.6), woodMat);
-      step.position.set(0, h / 2, side * (22.8 + r * 1.6));
-      step.castShadow = step.receiveShadow = true; scene.add(step);
-    }
-    // задняя стенка и навес
-    const back = new THREE.Mesh(new THREE.BoxGeometry(54, 6.5, 0.4), woodMat);
-    back.position.set(0, 3.25, side * (22.8 + rows * 1.6 - 0.4)); back.castShadow = true; scene.add(back);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(55, 0.2, 7.5), new THREE.MeshStandardMaterial({ color: side < 0 ? 0x8e2a2a : 0x2a4a8e, roughness: 0.8, side: THREE.DoubleSide }));
-    roof.position.set(0, 6.6, side * (22.0 + rows * 0.8)); roof.rotation.x = side * 0.12; roof.castShadow = true; scene.add(roof);
-  }
 }
 
 // ---------- Зрители: плоские 2D-человечки ----------
@@ -463,8 +447,8 @@ const specTex = {};   // [цвет][поза] → текстура
 function specTexture(ci, pose) {
   const key = ci + '_' + pose;
   if (specTex[key]) return specTex[key];
-  const c = document.createElement('canvas'); c.width = 96; c.height = 128;
-  const g = c.getContext('2d');
+  const c = document.createElement('canvas'); c.width = 288; c.height = 384;
+  const g = c.getContext('2d'); g.scale(3, 3);      // рисуем крупно — зрители-гиганты
   const col = SPEC_COLORS[ci], skin = '#f1c9a5';
   g.lineCap = 'round'; g.lineJoin = 'round';
   // туловище
@@ -511,11 +495,12 @@ function buildSpectators(list) {
   for (const s of specs) scene.remove(s.sprite);
   specs.length = 0;
   for (const [x, y, h, c, side] of list) {
+    const H = 13 + Math.random() * 3;                 // гигант 13–16 м
     const sprite = new THREE.Sprite(specTexture(c, 0));
-    sprite.scale.set(1.0, 1.33, 1);
-    sprite.position.set(toX(x), h + 0.67, toZ(y));
+    sprite.scale.set(H * 0.75, H, 1);
+    sprite.position.set(toX(x), H / 2 - 0.3, toZ(y));
     scene.add(sprite);
-    specs.push({ sprite, c, side, baseY: h + 0.67, seed: Math.random() * 10, cheerUntil: 0, dir: 0 });
+    specs.push({ sprite, c, side, baseY: H / 2 - 0.3, H, seed: Math.random() * 10, cheerUntil: 0, dir: 0 });
   }
 }
 function cheer(side, ms, fraction = 0.6) {
@@ -537,7 +522,7 @@ function updateSpectators(now) {
     const cheering = now < s.cheerUntil;
     s.sprite.material = specTexture(s.c, cheering ? 1 : s.dir);
     // стоят и посмеиваются: лёгкое покачивание, при крике — подпрыгивают
-    s.sprite.position.y = s.baseY + (cheering ? Math.abs(Math.sin(now / 110 + s.seed)) * 0.35 : Math.abs(Math.sin(now / 260 + s.seed)) * 0.05);
+    s.sprite.position.y = s.baseY + (cheering ? Math.abs(Math.sin(now / 160 + s.seed)) * 1.2 : Math.abs(Math.sin(now / 320 + s.seed)) * 0.25);
   }
 }
 
