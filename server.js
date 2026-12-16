@@ -60,21 +60,14 @@ const clampX = x => Math.max(PLAYER_R, Math.min(ARENA_W - PLAYER_R, x));
 const clampY = y => Math.max(PLAYER_R, Math.min(ARENA_H - PLAYER_R, y));
 
 // ---------- Зрители на трибунах ----------
-const STAND_ROWS = 4;
+// Вместо трибун — гиганты за стенами арены (около 14 м ростом). h — высота руки, откуда летят предметы.
 const spectators = [];
 for (const side of [-1, 1]) {
-  for (let r = 0; r < STAND_ROWS; r++) {
-    for (let mx = -26; mx <= 26; mx += 1.6) {
-      if (Math.random() < 0.28) continue;                 // пустые места
-      const zMeters = side * (22.8 + r * 1.6);
-      spectators.push({
-        x: Math.round((mx + (Math.random() - 0.5) * 0.4 + 30) * 20),
-        y: Math.round((zMeters + 20) * 20),
-        h: 0.8 + r * 1.0,
-        c: Math.floor(Math.random() * 8),
-        side,
-      });
-    }
+  for (let mx = -24; mx <= 24; mx += 8) {                 // вдоль северной и южной стен
+    spectators.push({ x: Math.round((mx + rnd(-1.2, 1.2) + 30) * 20), y: Math.round((side * 25.5 + 20) * 20), h: 9, c: Math.floor(Math.random() * 8), side });
+  }
+  for (const mz of [-11, 0, 11]) {                         // вдоль восточной и западной стен
+    spectators.push({ x: Math.round((side * 35.5 + 30) * 20), y: Math.round((mz + rnd(-1, 1) + 20) * 20), h: 9, c: Math.floor(Math.random() * 8), side: side * 2 });
   }
 }
 const THROWABLES = {
