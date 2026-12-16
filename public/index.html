@@ -67,13 +67,14 @@
     <b>WASD</b> — движение · <b>Мышь</b> — камера · <b>Пробел</b> — прыжок<br>
     <b>ЛКМ</b> — удар · <b>держать ЛКМ</b> — сильный удар · <b>E</b> — выпад · <b>Q</b> — бросить щит<br>
     <b>ПКМ</b>/<b>Shift</b> — блок щитом · <b>1–5</b> — сменить оружие<br>
+    🚀 <b>3 убийства подряд</b> — реактивный ранец: <b>R</b> — взлететь на 10 с, <b>Пробел</b>/<b>C</b> — выше/ниже<br>
     Посмотри <b>до упора вверх или вниз</b> — тело прогнётся на 90° и ты увернёшься от ударов<br>
     🍌🥚🪨🍾 Зрители кидают бананы, яйца, камни и коктейли Молотова · 🐎 колесница · 🐺🐗 звери из люков
   </div>
 </div>
 <button id="musicBtn">🎵 Музыка: вкл (M)</button>
 <div id="egg"></div>
-<div id="controls"><span id="curWeapon"></span><b>ЛКМ</b> удар · <b>держать</b> сильный · <b>E</b> выпад · <b>Q</b> щит · <b>Пробел</b> прыжок · <b>ПКМ</b> блок · <b>1–5</b> оружие · <b>взгляд вверх/вниз до упора</b> уклон · <b>M</b> музыка</div>
+<div id="controls"><span id="curWeapon"></span><b>ЛКМ</b> удар · <b>держать</b> сильный · <b>E</b> выпад · <b>Q</b> щит · <b>Пробел</b> прыжок · <b>ПКМ</b> блок · <b>1–5</b> оружие · <b>R</b> ранец · <b>взгляд вверх/вниз до упора</b> уклон · <b>M</b> музыка</div>
 <div id="banner"></div>
 <div id="board"></div>
 <div id="feed"></div>
@@ -235,6 +236,24 @@ function playGrowl(volume = 0.4, high = false) {
   trem.frequency.value = 28; tg.gain.value = volume * 0.4; trem.connect(tg).connect(g.gain);
   g.gain.setValueAtTime(volume * 0.5, t); g.gain.linearRampToValueAtTime(0, t + 0.55);
   o.connect(f).connect(g).connect(sfxGain); o.start(t); trem.start(t); o.stop(t + 0.6); trem.stop(t + 0.6);
+}
+
+// Гул ранца у каждого летящего — громкость зависит от расстояния
+const jetSounds = {};
+function updateJetSound(p, now) {
+  const on = p.fly > 0 && !p.dead;
+  let js = jetSounds[p.id];
+  if (!on) { if (js) { js.g.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1); js.n.stop(audioCtx.currentTime + 0.5); delete jetSounds[p.id]; } return; }
+  if (!audioCtx) return;
+  if (!js) {
+    const n = noise(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+    f.type = 'bandpass'; f.frequency.value = 520; f.Q.value = 0.8; g.gain.value = 0;
+    n.connect(f).connect(g).connect(sfxGain); n.start();
+    js = jetSounds[p.id] = { n, g, f };
+  }
+  const vol = (p.id === myId ? 0.35 : 0.3 * volumeAt(p.x, p.y)) * (0.85 + Math.random() * 0.15);
+  js.g.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.05);
+  js.f.frequency.setTargetAtTime(480 + Math.random() * 120, audioCtx.currentTime, 0.05);
 }
 
 // ---------- Музыка: средневековый луп, собирается прямо в браузере ----------
@@ -978,6 +997,18 @@ function makeKnight(color, face) {
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.05, 6, 24), metalMat); shield.add(rim);
   const boss = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), goldMat); boss.position.z = 0.06; shield.add(boss);
 
+  // Реактивный ранец на спине (появляется за серию убийств)
+  const jet = new THREE.Group(); jet.visible = false; upper.add(jet);
+  const tankMat = new THREE.MeshStandardMaterial({ color: 0x9a2a1a, metalness: 0.5, roughness: 0.4 });
+  const jetFlames = [];
+  for (const sx of [-0.17, 0.17]) {
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.62, 12), tankMat); tank.position.set(sx, 0.5, -0.4); jet.add(tank);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), goldMat); cap.position.set(sx, 0.81, -0.4); jet.add(cap);
+    const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 0.16, 10), metalMat); noz.position.set(sx, 0.12, -0.4); jet.add(noz);
+    const fl = new THREE.Sprite(flameMat); fl.position.set(sx, -0.25, -0.4); fl.scale.set(0.35, 0.7, 1); fl.visible = false; jet.add(fl); jetFlames.push(fl);
+  }
+  jet.add(bx(0.5, 0.08, 0.06, leatherMat, 0, 0.6, -0.29));
+
   shadowAll(root);
 
   // Огонь на рыцаре (когда горит)
@@ -995,7 +1026,7 @@ function makeKnight(color, face) {
   root.add(label);
 
   scene.add(root);
-  return { root, body, upper, legs, swordArm, sword, bladeMat, trail, shield, flames, label, lc, labelTex, head, labelKey: '', weaponType: null };
+  return { root, body, upper, legs, swordArm, sword, bladeMat, trail, shield, flames, jet, jetFlames, label, lc, labelTex, head, labelKey: '', weaponType: null };
 }
 
 function drawLabel(k, name, hp, isMe) {
@@ -1115,6 +1146,15 @@ socket.on('hatch', h => {
   banner('🕳️ Звери вырвались из люка!', 2200);
 });
 socket.on('chariot', c => startChariot(c));
+socket.on('jetReady', d => {
+  if (d.id === myId) { banner('🚀 Реактивный ранец готов! Жми R', 3500); playHorn(); }
+  cheer(0, 1500, 0.5);
+});
+socket.on('jetLaunch', d => {
+  playWhoosh(0.7 * (d.id === myId ? 1 : volumeAt(d.x, d.y)), 0.9, 200, 1500);
+  dust(toX(d.x), toZ(d.y), 0xdddddd, 25);
+  if (d.id === myId) banner('🚀 ЛЕТИ! Пробел — выше, C — ниже', 2500);
+});
 // Урон от окружения: колесница, звери, огонь, брошенный щит
 const lastBurnSigh = {};
 socket.on('dmg', d => {
@@ -1245,6 +1285,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyF') socket.emit('attack');
   if (e.code === 'KeyM') toggleMusic();
   if (e.code === 'KeyQ') socket.emit('throwShield');
+  if (e.code === 'KeyR') socket.emit('jetpack');
   const wi = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code);
   if (wi >= 0) switchWeapon(WEAPON_KEYS[wi]);
   if (e.code.startsWith('Shift')) blockHeld = true;
@@ -1289,7 +1330,8 @@ setInterval(() => {
   const rx = -fz, rz = fx;                         // вправо
   let mx = fx * fwd + rx * str, my = fz * fwd + rz * str;
   const l = Math.hypot(mx, my); if (l > 1) { mx /= l; my /= l; }
-  socket.emit('input', { mx, my, angle: yaw, pitch, block: blockHeld });
+  const fly = (keys.Space ? 1 : 0) - (keys.KeyC ? 1 : 0);   // в полёте: выше / ниже
+  socket.emit('input', { mx, my, angle: yaw, pitch, block: blockHeld, fly });
 }, 1000 / 30);
 
 // ---------- Игровой цикл ----------
@@ -1329,7 +1371,9 @@ function frame(now) {
     // Поскользнулся на банане — падает на спину и встаёт
     v.fallT = lerp(v.fallT || 0, p.fallen ? 1 : 0, 1 - Math.pow(p.fallen ? 1e-6 : 0.002, dt));
     const down = Math.max(v.deadT, v.fallT);
-    kn.body.rotation.x = -Math.PI / 2 * down;
+    // Полёт на ранце: тело вытянуто вперёд «как супермен»
+    v.flyT = lerp(v.flyT || 0, p.fly > 0 && !p.dead ? 1 : 0, 1 - Math.pow(0.002, dt));
+    kn.body.rotation.x = -Math.PI / 2 * down + 1.25 * v.flyT;
     kn.body.position.y = 0.25 * down;
     kn.label.visible = !p.dead;
 
@@ -1339,8 +1383,9 @@ function frame(now) {
     const air = v.z > 0.05;
     v.walk += dt * 11 * moving;
     if (air) {
-      kn.legs[0].rotation.x = lerp(kn.legs[0].rotation.x, -0.7, sm);
-      kn.legs[1].rotation.x = lerp(kn.legs[1].rotation.x, 0.4, sm);
+      const fl = p.fly > 0;
+      kn.legs[0].rotation.x = lerp(kn.legs[0].rotation.x, fl ? Math.sin(now / 90) * 0.15 : -0.7, sm);
+      kn.legs[1].rotation.x = lerp(kn.legs[1].rotation.x, fl ? -Math.sin(now / 90) * 0.15 : 0.4, sm);
     } else {
       kn.legs[0].rotation.x = Math.sin(v.walk) * 0.6 * moving;
       kn.legs[1].rotation.x = -Math.sin(v.walk) * 0.6 * moving;
@@ -1351,7 +1396,7 @@ function frame(now) {
     const ap = Math.abs(v.pitch);
     let bt = Math.min(1, Math.max(0, (ap - 0.6) / (BEND - 0.6)));
     bt = bt * bt * (3 - 2 * bt);
-    kn.upper.rotation.x = Math.sign(v.pitch) * bt * Math.PI / 2 * (1 - down);
+    kn.upper.rotation.x = Math.sign(v.pitch) * bt * Math.PI / 2 * (1 - down) * (1 - v.flyT);
 
     // Блок щитом
     v.blockT = lerp(v.blockT, p.blocking ? 1 : 0, 1 - Math.pow(0.0001, dt));
@@ -1363,6 +1408,9 @@ function frame(now) {
     if (kn.weaponType !== (p.weapon || 'sword')) setWeapon(kn, p.weapon || 'sword');
     kn.shield.visible = p.shield !== false;
     kn.flames.visible = !!p.burning && !p.dead;
+    kn.jet.visible = !p.dead && (!!p.jet || p.fly > 0);
+    for (const f of kn.jetFlames) { f.visible = p.fly > 0; if (f.visible) { const s = 0.85 + Math.random() * 0.3; f.scale.set(0.35 * s, 0.75 * s, 1); } }
+    updateJetSound(p, now);
     if (kn.flames.visible) kn.flames.children.forEach((f, i) => { const s = 0.8 + Math.sin(now / 60 + i * 2) * 0.2; f.scale.set(0.7 * s, 1.1 * s, 1); });
 
     // Атаки: считаем целевую позу руки и плавно подтягиваем к ней — без рывков и резких разворотов
@@ -1395,6 +1443,11 @@ function frame(now) {
       // замах: оружие над головой, при полном заряде дрожит и светится
       T.rx = 0; T.ry = -0.08; T.sx = -2.5; T.ay += 0.3 * Math.min(1, p.charge * 2);
       if (p.charge >= 1) { T.ax += (Math.random() - .5) * 0.04; T.ay += (Math.random() - .5) * 0.04; }
+    }
+    if (p.fly > 0 && !p.dead) {
+      // меч вытянут вперёд по линии тела
+      T.rx = -1.25; T.ry = -0.05; T.sx = 0; T.ax = -0.42; T.ay = 0.8; T.az = 0.2; T.lean = 0;
+      kn.trail.material.opacity = 0;
     }
     const kk = 1 - Math.pow(fast ? 1e-10 : 1e-4, dt);
     arm.rotation.x = lerp(arm.rotation.x, T.rx, kk);
@@ -1464,16 +1517,22 @@ setInterval(() => {
     el.style.background = f > 0.5 ? '#4cd964' : f > 0.25 ? '#ffcc00' : '#ff3b30';
     // Заряд сильного удара
     const cb = document.getElementById('chargebar'), cf = document.getElementById('chargefill');
-    cb.style.visibility = mine.charge >= 0 ? 'visible' : 'hidden';
-    cf.style.width = Math.max(0, mine.charge) * 100 + '%';
-    cf.style.background = mine.charge >= 1 ? '#ff8a00' : '#f3c969';
+    if (mine.fly > 0) {   // в полёте полоска показывает, сколько осталось лететь
+      cb.style.visibility = 'visible'; cf.style.width = (mine.fly / 10000 * 100) + '%'; cf.style.background = '#4ab3ff';
+    } else {
+      cb.style.visibility = mine.charge >= 0 ? 'visible' : 'hidden';
+      cf.style.width = Math.max(0, mine.charge) * 100 + '%';
+      cf.style.background = mine.charge >= 1 ? '#ff8a00' : '#f3c969';
+    }
     // Статус: уклон / заряжено / прыжок
     const st = document.getElementById('status');
     st.textContent = mine.dead ? '' : mine.fallen ? '🍌 Ты поскользнулся! Вставай…' : mine.bent ? (pitch > 0 ? '🌀 Наклон вперёд — уворот от ударов' : '🌀 Прогиб назад — уворот от ударов')
       : mine.charge >= 1 ? '💥 Сильный удар готов — отпусти ЛКМ!' : mine.cd > 0 ? '' : '';
     st.style.color = mine.bent ? '#8affc1' : '#ffb347';
-    document.getElementById('curWeapon').innerHTML = `Оружие: <b>${WEAPON_INFO[mine.weapon] || ''}</b> · ${mine.shield ? '🛡️ щит в руке' : '🛡️ щит летит…'}<br>`;
+    document.getElementById('curWeapon').innerHTML = `Оружие: <b>${WEAPON_INFO[mine.weapon] || ''}</b> · ${mine.shield ? '🛡️ щит в руке' : '🛡️ щит летит…'} · серия: ${mine.streak % 3}/3 до 🚀<br>`;
     if (mine.burning && !mine.dead) { st.textContent = '🔥 Ты горишь! Беги из огня!'; st.style.color = '#ff7a2a'; }
+    else if (mine.fly > 0) { st.textContent = `🚀 Полёт: ${(mine.fly / 1000).toFixed(1)} с — тарань мечом!`; st.style.color = '#7cc8ff'; }
+    else if (mine.jet && !mine.dead) { st.textContent = '🚀 Ранец готов — жми R!'; st.style.color = '#7cc8ff'; }
     const dm = document.getElementById('deadMsg');
     dm.style.display = mine.dead ? 'block' : 'none';
     if (mine.dead) dm.textContent = `💀 Ты пал! Возрождение через ${mine.respawnIn}…`;
