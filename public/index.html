@@ -718,6 +718,37 @@ function updateHatches(now, dt) {
   }
 }
 
+// ---------- Фото-наклейки на лица ----------
+const FACE_ASPECT = { knight1: 384 / 513, knight2: 384 / 508, knight3: 384 / 444, wolf: 321 / 540, boar: 237 / 534 };
+const KNIGHT_FACES = ['knight1', 'knight2', 'knight3'];
+const texLoader = new THREE.TextureLoader();
+const faceTextures = {};
+function faceTexture(name) {
+  if (!faceTextures[name]) {
+    const t = texLoader.load('/faces/' + name + '.jpg');
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    faceTextures[name] = t;
+  }
+  return faceTextures[name];
+}
+const faceMats = {};
+// Плоская фотография, «налепленная» на лицо (чуть наискосок, как наклейка)
+function sticker(name, h) {
+  if (!faceMats[name]) faceMats[name] = new THREE.MeshBasicMaterial({ map: faceTexture(name), toneMapped: false });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(h * FACE_ASPECT[name], h), faceMats[name]);
+  m.rotation.z = (Math.random() - 0.5) * 0.16;
+  return m;
+}
+function faceSprite(name, h) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: faceTexture(name), toneMapped: false }));
+  sp.scale.set(h * FACE_ASPECT[name], h, 1);
+  return sp;
+}
+function faceForId(id) {
+  let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return KNIGHT_FACES[h % KNIGHT_FACES.length];
+}
+
 // ---------- Звери ----------
 const beastViews = {};
 const wolfMat = new THREE.MeshStandardMaterial({ color: 0x6d6a66, roughness: 0.9 });
@@ -737,6 +768,9 @@ function makeBeast(kind) {
   head.add(bx(0.38 * s, 0.36 * s, 0.4 * s, M, 0, 0, 0.1));
   head.add(bx(0.22 * s, 0.2 * s, 0.32 * s, D, 0, -0.06, 0.4 * s));                 // морда
   for (const sx of [-0.1, 0.1]) { const e = bx(0.05, 0.05, 0.02, eyeMat, sx * s, 0.06, 0.31 * s); head.add(e); }
+  // фото на морде: лягушка у волков, парень с языком у кабанов
+  const st = sticker(wolf ? 'wolf' : 'boar', wolf ? 0.62 : 0.85);
+  st.position.set(0, wolf ? 0.04 : -0.06, wolf ? 0.6 : 0.7); head.add(st);
   if (wolf) {
     for (const sx of [-0.12, 0.12]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.2, 4), D); ear.position.set(sx, 0.26, 0.02); head.add(ear); }
     const tail = bx(0.1, 0.1, 0.5, D, 0, 0.82, -0.75); tail.rotation.x = 0.6; body.add(tail);
@@ -826,7 +860,11 @@ function makeChariot() {
     horses.push(legs);
   }
   // возница — плоский человечек
-  const driver = new THREE.Sprite(specTexture(0, 1)); driver.scale.set(1, 1.5, 1); driver.position.set(0, 1.6, -1.6); g.add(driver);
+  // два возницы — плоские человечки с фото вместо головы
+  for (const [dx, face, ci] of [[-0.45, 'wolf', 0], [0.45, 'boar', 4]]) {
+    const body = new THREE.Sprite(specTexture(ci, 1)); body.scale.set(1, 1.5, 1); body.position.set(dx, 1.55, -1.6); g.add(body);
+    const head = faceSprite(face, 0.75); head.position.set(dx, 2.25, -1.6); g.add(head);
+  }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return { g, wheels, horses };
 }
@@ -882,7 +920,7 @@ const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.5
 
 function shadowAll(obj) { obj.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); }
 
-function makeKnight(color) {
+function makeKnight(color, face) {
   const teamMat = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
   const root = new THREE.Group();       // позиция + поворот
   const body = new THREE.Group();       // для падения при смерти
@@ -919,6 +957,8 @@ function makeKnight(color) {
   head.add(box(0.42, 0.05, 0.04, darkMat, 0, 0.08, 0.3));    // прорезь визора
   head.add(box(0.05, 0.22, 0.04, darkMat, 0, -0.04, 0.31));
   const plume = box(0.08, 0.28, 0.5, teamMat, 0, 0.62, -0.05); head.add(plume);
+  // фото, налепленное поверх лица/забрала
+  if (face) { const st = sticker(face, 0.95); st.position.set(0, 0.06, 0.36); head.add(st); }
 
   // Правая рука с мечом (персонаж смотрит в +Z, правая сторона = -X)
   const swordArm = new THREE.Group(); swordArm.position.set(-0.6, 1.65 - W, 0.05); upper.add(swordArm);
@@ -1271,7 +1311,7 @@ function frame(now) {
   for (const p of players) {
     alive.add(p.id);
     let v = views[p.id];
-    if (!v) v = views[p.id] = { x: p.x, y: p.y, z: p.z || 0, angle: p.angle, pitch: p.pitch || 0, k: makeKnight(p.color), deadT: 0, blockT: 0, bendT: 0, walk: 0, swingStart: -1e9, prevSwing: -1, atk: 'normal' };
+    if (!v) v = views[p.id] = { x: p.x, y: p.y, z: p.z || 0, angle: p.angle, pitch: p.pitch || 0, k: makeKnight(p.color, faceForId(p.id)), deadT: 0, blockT: 0, bendT: 0, walk: 0, swingStart: -1e9, prevSwing: -1, atk: 'normal' };
     if (Math.hypot(p.x - v.x, p.y - v.y) > 150) { v.x = p.x; v.y = p.y; }
     const ox = v.x, oy = v.y;
     v.x = lerp(v.x, p.x, k); v.y = lerp(v.y, p.y, k);
