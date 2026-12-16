@@ -181,7 +181,7 @@ function damageBeast(b, dmg, now, killer, kx, ky) {
     io.emit('bdie', { id: b.id, x: b.x, y: b.y });
     io.emit('feed', killer ? `⚔️ ${killer.name} убил: ${BEASTS[b.kind].name}` : `💀 ${BEASTS[b.kind].name} погиб`);
     addStreak(killer, now);
-    io.emit('boo', { side: 0, x: b.x, y: b.y, laugh: true });
+    if (Math.random() < 0.4) io.emit('boo', { side: 0, x: b.x, y: b.y, laugh: true });
   }
 }
 
@@ -201,7 +201,7 @@ function crowdThrow(now) {
   const ty = Math.max(10, Math.min(ARENA_H - 10, t.y + t.input.my * SPEED * lead + (Math.random() - 0.5) * 2 * scatter));
   projectiles.push({ kind, tx, ty, land: now + dur, by: si });
   io.emit('throw', { kind, spec: si, sx: s.x, sy: s.y, sh: s.h + 1.6, tx, ty, dur });
-  if (Math.random() < 0.6) io.emit('boo', { side: s.side, x: s.x, y: s.y });
+  if (Math.random() < 0.25) io.emit('boo', { side: s.side, x: s.x, y: s.y });
 }
 
 function resolveProjectiles(now) {
