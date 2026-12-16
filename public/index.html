@@ -459,24 +459,50 @@ function buildWorld() {
 // ---------- Зрители: плоские 2D-человечки ----------
 const SPEC_COLORS = ['#c0392b', '#2980b9', '#27ae60', '#f39c12', '#8e44ad', '#16a085', '#d35400', '#7f8c8d'];
 const specTex = {};   // [цвет][поза] → текстура
+// Позы: 0 — тычет пальцем вправо, 2 — тычет пальцем влево, 1 — руки вверх (кричит/кидает)
 function specTexture(ci, pose) {
   const key = ci + '_' + pose;
   if (specTex[key]) return specTex[key];
-  const c = document.createElement('canvas'); c.width = 64; c.height = 96;
+  const c = document.createElement('canvas'); c.width = 96; c.height = 128;
   const g = c.getContext('2d');
-  g.lineCap = 'round'; g.lineWidth = 7; g.strokeStyle = SPEC_COLORS[ci];
-  // руки: 0 — опущены, 1 — подняты (кричит/кидает)
-  g.beginPath();
-  if (pose === 0) { g.moveTo(14, 66); g.lineTo(22, 44); g.moveTo(50, 66); g.lineTo(42, 44); }
-  else { g.moveTo(8, 18); g.lineTo(22, 44); g.moveTo(56, 18); g.lineTo(42, 44); }
-  g.stroke();
-  g.fillStyle = SPEC_COLORS[ci];                       // туловище
-  g.beginPath(); g.moveTo(18, 90); g.lineTo(22, 40); g.lineTo(42, 40); g.lineTo(46, 90); g.fill();
-  g.fillStyle = '#f1c9a5';                             // голова
-  g.beginPath(); g.arc(32, 26, 13, 0, Math.PI * 2); g.fill();
-  g.fillStyle = '#222';                                // глаза и рот
-  g.fillRect(26, 22, 3, 4); g.fillRect(35, 22, 3, 4);
-  if (pose === 1) { g.beginPath(); g.arc(32, 32, 4, 0, Math.PI * 2); g.fill(); } else g.fillRect(28, 31, 8, 2);
+  const col = SPEC_COLORS[ci], skin = '#f1c9a5';
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  // туловище
+  g.fillStyle = col;
+  g.beginPath(); g.moveTo(30, 126); g.lineTo(34, 66); g.lineTo(62, 66); g.lineTo(66, 126); g.fill();
+  // руки
+  g.strokeStyle = col; g.lineWidth = 9;
+  const hand = (x, y) => { g.fillStyle = skin; g.beginPath(); g.arc(x, y, 5.5, 0, Math.PI * 2); g.fill(); };
+  if (pose === 1) {
+    g.beginPath(); g.moveTo(36, 72); g.lineTo(16, 30); g.moveTo(60, 72); g.lineTo(80, 30); g.stroke();
+    hand(15, 27); hand(81, 27);
+  } else {
+    const d = pose === 2 ? -1 : 1;                       // куда показывает
+    const sx = 48 + d * 12, ex = 48 + d * 44;
+    g.beginPath(); g.moveTo(sx, 72); g.lineTo(ex, 56); g.stroke();      // вытянутая рука
+    hand(ex, 55);
+    g.strokeStyle = skin; g.lineWidth = 4;                              // указательный палец
+    g.beginPath(); g.moveTo(ex, 54); g.lineTo(ex + d * 11, 50); g.stroke();
+    g.strokeStyle = col; g.lineWidth = 9;                               // вторая рука держится за живот
+    g.beginPath(); g.moveTo(48 - d * 12, 72); g.lineTo(48 - d * 4, 92); g.stroke();
+    hand(48 - d * 3, 94);
+  }
+  // большая голова
+  g.fillStyle = skin;
+  g.beginPath(); g.arc(48, 38, 24, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#5a3a1a';                               // волосы
+  g.beginPath(); g.arc(48, 34, 24, Math.PI * 1.08, Math.PI * 1.92); g.fill();
+  // хитрые глаза-щёлочки
+  g.strokeStyle = '#222'; g.lineWidth = 3;
+  g.beginPath(); g.arc(39, 34, 5, Math.PI * 1.15, Math.PI * 1.85); g.stroke();
+  g.beginPath(); g.arc(57, 34, 5, Math.PI * 1.15, Math.PI * 1.85); g.stroke();
+  // широкая ухмылка с зубами
+  g.fillStyle = '#3a0d0d';
+  g.beginPath(); g.moveTo(30, 44); g.quadraticCurveTo(48, 70, 66, 44); g.quadraticCurveTo(48, 50, 30, 44); g.fill();
+  g.fillStyle = '#fff';
+  g.beginPath(); g.moveTo(32, 45); g.quadraticCurveTo(48, 51, 64, 45); g.lineTo(62, 50); g.quadraticCurveTo(48, 55, 34, 50); g.fill();
+  g.fillStyle = 'rgba(230,110,110,.5)';                  // румянец
+  g.beginPath(); g.arc(30, 42, 4, 0, Math.PI * 2); g.arc(66, 42, 4, 0, Math.PI * 2); g.fill();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   return (specTex[key] = new THREE.SpriteMaterial({ map: t, transparent: true }));
 }
@@ -486,21 +512,32 @@ function buildSpectators(list) {
   specs.length = 0;
   for (const [x, y, h, c, side] of list) {
     const sprite = new THREE.Sprite(specTexture(c, 0));
-    sprite.scale.set(0.9, 1.35, 1);
+    sprite.scale.set(1.0, 1.33, 1);
     sprite.position.set(toX(x), h + 0.67, toZ(y));
     scene.add(sprite);
-    specs.push({ sprite, c, side, baseY: h + 0.67, seed: Math.random() * 10, cheerUntil: 0 });
+    specs.push({ sprite, c, side, baseY: h + 0.67, seed: Math.random() * 10, cheerUntil: 0, dir: 0 });
   }
 }
 function cheer(side, ms, fraction = 0.6) {
   const until = performance.now() + ms;
   for (const s of specs) if ((side === 0 || s.side === side) && Math.random() < fraction) s.cheerUntil = until + Math.random() * 300;
 }
+// Зрители тычут пальцем в нашего рыцаря: смотрим, где он на экране — левее или правее зрителя
+const _pv = new THREE.Vector3(), _sv = new THREE.Vector3();
+let nextPointCheck = 0;
 function updateSpectators(now) {
+  if (now > nextPointCheck) {
+    nextPointCheck = now + 250;
+    const me = views[myId];
+    if (me) _pv.set(toX(me.x), 1.5 + me.z, toZ(me.y)); else _pv.set(0, 1, 0);
+    _pv.project(camera);
+    for (const s of specs) { _sv.copy(s.sprite.position).project(camera); s.dir = _pv.x < _sv.x ? 2 : 0; }
+  }
   for (const s of specs) {
     const cheering = now < s.cheerUntil;
-    s.sprite.material = specTexture(s.c, cheering ? 1 : 0);
-    s.sprite.position.y = s.baseY + (cheering ? Math.abs(Math.sin(now / 110 + s.seed)) * 0.35 : Math.sin(now / 700 + s.seed) * 0.03);
+    s.sprite.material = specTexture(s.c, cheering ? 1 : s.dir);
+    // стоят и посмеиваются: лёгкое покачивание, при крике — подпрыгивают
+    s.sprite.position.y = s.baseY + (cheering ? Math.abs(Math.sin(now / 110 + s.seed)) * 0.35 : Math.abs(Math.sin(now / 260 + s.seed)) * 0.05);
   }
 }
 
@@ -1245,9 +1282,13 @@ socket.on('impact', d => {
     cheer(0, 1200, 0.4);
   }
 });
+// Крики толпы — не чаще раза в 9 секунд (смех — раз в 6)
+let lastBoo = 0, lastLaugh = 0;
 socket.on('boo', b => {
   cheer(b.side, 1600, 0.7);
-  playBoo(0.55, !!b.laugh);
+  const now = performance.now();
+  if (b.laugh) { if (now - lastLaugh > 6000) { lastLaugh = now; playBoo(0.45, true); } }
+  else if (now - lastBoo > 9000) { lastBoo = now; playBoo(0.45, false); }
 });
 socket.on('slip', d => {
   floatText(toX(d.x), toZ(d.y), 'Шлёп! 🍌', '#ffe066', 1.4);
